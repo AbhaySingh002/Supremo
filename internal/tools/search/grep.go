@@ -13,7 +13,7 @@ import (
 
 const defaultSearchResults = 50
 
-type SearchTextInput struct {
+type GrepInput struct {
 	Path          string `json:"path"`
 	Pattern       string `json:"pattern"`
 	CaseSensitive bool   `json:"case_sensitive"`
@@ -23,7 +23,7 @@ type SearchTextInput struct {
 	ContextLines  int    `json:"context_lines,omitempty"`
 }
 
-type SearchTextOutput struct {
+type GrepOutput struct {
 	Matches   []TextMatch `json:"matches"`
 	Truncated bool        `json:"truncated,omitempty"`
 }
@@ -35,17 +35,17 @@ type TextMatch struct {
 	Context string `json:"context,omitempty"`
 }
 
-type SearchText struct{}
+type Grep struct{}
 
-func (t *SearchText) Name() string { return "search_text" }
+func (t *Grep) Name() string { return "grep" }
 
-func (t *SearchText) Capabilities() tools.CapabilitySet { return tools.CapabilityReadWorkspace }
+func (t *Grep) Capabilities() tools.CapabilitySet { return tools.CapabilityReadWorkspace }
 
-func (t *SearchText) Description() string {
-	return "Localizes literal or substring matches. Returns file, line, match, and optional context. Path may be a file or directory. Narrow with glob/path/max_results when truncated; then read_file around the line. Use find_symbol for definitions and find_references for usages."
+func (t *Grep) Description() string {
+	return "Finds literal or substring matches. Returns file, line, match, and optional context. Path may be a file or directory; use glob or read_file after locating a match."
 }
 
-func (t *SearchText) Schema() any {
+func (t *Grep) Schema() any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -61,8 +61,8 @@ func (t *SearchText) Schema() any {
 	}
 }
 
-func (t *SearchText) Execute(ctx context.Context, input any) (*tools.ToolResult, error) {
-	var parsed SearchTextInput
+func (t *Grep) Execute(ctx context.Context, input any) (*tools.ToolResult, error) {
+	var parsed GrepInput
 	if err := tools.ParseInput(input, &parsed); err != nil {
 		return nil, err
 	}
@@ -138,7 +138,7 @@ func (t *SearchText) Execute(ctx context.Context, input any) (*tools.ToolResult,
 				break
 			}
 		}
-		return searchTextResult(matches, truncated), nil
+		return grepResult(matches, truncated), nil
 	}
 
 	matches := []TextMatch{}
@@ -192,7 +192,7 @@ func (t *SearchText) Execute(ctx context.Context, input any) (*tools.ToolResult,
 			}
 			return &tools.ToolResult{Success: false, Message: "Search failed: " + err.Error()}, nil
 		}
-		return searchTextResult(matches, truncated), nil
+		return grepResult(matches, truncated), nil
 	}
 
 	maxDepth := tools.SearchDepthLimit(parsed.MaxDepth)
@@ -231,7 +231,7 @@ func (t *SearchText) Execute(ctx context.Context, input any) (*tools.ToolResult,
 	if err != nil {
 		return &tools.ToolResult{Success: false, Message: "Search failed: " + err.Error()}, nil
 	}
-	return searchTextResult(matches, truncated), nil
+	return grepResult(matches, truncated), nil
 }
 
 func matchContext(lines []string, i, n int) string {
@@ -249,10 +249,10 @@ func matchContext(lines []string, i, n int) string {
 	return strings.TrimSpace(strings.Join(lines[start:end], "\n"))
 }
 
-func searchTextResult(matches []TextMatch, truncated bool) *tools.ToolResult {
-	msg := "Search completed"
+func grepResult(matches []TextMatch, truncated bool) *tools.ToolResult {
+	msg := "Grep completed"
 	if truncated {
-		msg = "Search truncated; narrow path, glob, or pattern"
+		msg = "Grep truncated; narrow path, glob, or pattern"
 	}
-	return tools.BuildSerializedToolResult(true, msg, SearchTextOutput{Matches: matches, Truncated: truncated})
+	return tools.BuildSerializedToolResult(true, msg, GrepOutput{Matches: matches, Truncated: truncated})
 }

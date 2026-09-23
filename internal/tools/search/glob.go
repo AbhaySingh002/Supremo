@@ -11,51 +11,45 @@ import (
 	"github.com/AbhaySingh002/supremo/internal/tools"
 )
 
-// SearchFileName searches for files by name pattern in a directory.
-// This tool exists because coding agents need to find files by name when
-// locating specific modules, configuration files, or resources.
-// Claude Code and Cursor use this when users ask to find files by name or
-// when the agent needs to locate specific files in the project structure.
-// Security: We validate the search path is within workspace and limit search
-// depth to prevent excessive resource usage.
+// Glob finds files and directories by name pattern within a workspace path.
 
-type SearchFileNameInput struct {
+type GlobInput struct {
 	Path          string `json:"path"`
 	Pattern       string `json:"pattern"`
 	CaseSensitive bool   `json:"case_sensitive"`
 	MaxDepth      int    `json:"max_depth"`
 }
 
-type SearchFileNameOutput struct {
-	Matches   []FileNameMatch `json:"matches"`
-	Truncated bool            `json:"truncated,omitempty"`
+type GlobOutput struct {
+	Matches   []GlobMatch `json:"matches"`
+	Truncated bool        `json:"truncated,omitempty"`
 }
 
-type FileNameMatch struct {
+type GlobMatch struct {
 	Path string `json:"path"`
 	Name string `json:"name"`
 	Type string `json:"type"` // "file" or "directory"
 }
 
-type SearchFileName struct{}
+type Glob struct{}
 
-func (t *SearchFileName) Name() string {
-	return "search_file_name"
+func (t *Glob) Name() string {
+	return "glob"
 }
 
-func (t *SearchFileName) Capabilities() tools.CapabilitySet { return tools.CapabilityReadWorkspace }
+func (t *Glob) Capabilities() tools.CapabilitySet { return tools.CapabilityReadWorkspace }
 
-func (t *SearchFileName) Description() string {
-	return "Finds files by name glob. Use this to localize a path, then search_text or read_file inside it."
+func (t *Glob) Description() string {
+	return "Finds files and directories by name pattern. Use grep or read_file after locating a path."
 }
 
-func (t *SearchFileName) Schema() any {
+func (t *Glob) Schema() any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"path": map[string]any{
 				"type":        "string",
-				"description": "Absolute path to the directory to search in",
+				"description": "Workspace-relative or absolute directory to search in",
 			},
 			"pattern": map[string]any{
 				"type":        "string",
@@ -74,9 +68,9 @@ func (t *SearchFileName) Schema() any {
 	}
 }
 
-func (t *SearchFileName) Execute(ctx context.Context, input any) (*tools.ToolResult, error) {
+func (t *Glob) Execute(ctx context.Context, input any) (*tools.ToolResult, error) {
 	// Parse input
-	var parsed SearchFileNameInput
+	var parsed GlobInput
 	if err := tools.ParseInput(input, &parsed); err != nil {
 		return nil, err
 	}
@@ -104,7 +98,7 @@ func (t *SearchFileName) Execute(ctx context.Context, input any) (*tools.ToolRes
 			if err != nil {
 				return &tools.ToolResult{Success: false, Message: "Indexed search failed: " + err.Error()}, nil
 			}
-			matches := []FileNameMatch{}
+			matches := []GlobMatch{}
 			for _, candidate := range result.Candidates {
 				if candidate.Type != "file" || !candidateInDirectory(index, candidate, absPath) {
 					continue
@@ -115,10 +109,10 @@ func (t *SearchFileName) Execute(ctx context.Context, input any) (*tools.ToolRes
 					value, pattern = strings.ToLower(value), strings.ToLower(pattern)
 				}
 				if matched, _ := filepath.Match(pattern, value); matched {
-					matches = append(matches, FileNameMatch{Path: indexedPath(index, candidate), Name: name, Type: "file"})
+					matches = append(matches, GlobMatch{Path: indexedPath(index, candidate), Name: name, Type: "file"})
 				}
 			}
-			return tools.BuildSerializedToolResult(true, "Search completed", SearchFileNameOutput{Matches: matches, Truncated: len(matches) >= tools.MaxSearchResults}), nil
+			return tools.BuildSerializedToolResult(true, "Glob completed", GlobOutput{Matches: matches, Truncated: len(matches) >= tools.MaxSearchResults}), nil
 		}
 	}
 
@@ -134,7 +128,7 @@ func (t *SearchFileName) Execute(ctx context.Context, input any) (*tools.ToolRes
 	}
 
 	// Search for matches
-	matches := []FileNameMatch{}
+	matches := []GlobMatch{}
 	truncated := false
 	err = filepath.Walk(absPath, func(path string, info os.FileInfo, err error) error {
 		if err := ctx.Err(); err != nil {
@@ -184,7 +178,7 @@ func (t *SearchFileName) Execute(ctx context.Context, input any) (*tools.ToolRes
 			if info.IsDir() {
 				matchType = "directory"
 			}
-			matches = append(matches, FileNameMatch{
+			matches = append(matches, GlobMatch{
 				Path: path,
 				Name: baseName,
 				Type: matchType,
@@ -205,10 +199,10 @@ func (t *SearchFileName) Execute(ctx context.Context, input any) (*tools.ToolRes
 	}
 
 	// Build output
-	output := SearchFileNameOutput{
+	output := GlobOutput{
 		Matches:   matches,
 		Truncated: truncated,
 	}
 
-	return tools.BuildSerializedToolResult(true, "Search completed", output), nil
+	return tools.BuildSerializedToolResult(true, "Glob completed", output), nil
 }
