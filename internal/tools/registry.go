@@ -92,8 +92,18 @@ func (c ToolCatalog) Descriptor(name string) (ToolDescriptor, bool) {
 	return ToolDescriptor{}, false
 }
 
-// PlanningSafe is the hard execution boundary for repository blueprinting.
+// PlanningSafe is the hard execution boundary for repository blueprinting and research.
+// Read-only tools without side effects and read-only web research tools (web_search, web_fetch)
+// are planning safe because they gather information without modifying the workspace or system state.
 func (t ToolDescriptor) PlanningSafe() bool {
+	if t.Access != ToolAccessRead {
+		return false
+	}
+	return t.SideEffect == ToolSideEffectNone || t.Family == "web"
+}
+
+// ReadOnlySafe reports whether a tool is safe in a strictly local read-only execution context.
+func (t ToolDescriptor) ReadOnlySafe() bool {
 	return t.Access == ToolAccessRead && t.SideEffect == ToolSideEffectNone
 }
 
@@ -165,6 +175,12 @@ func toolAllowsMode(tool ToolDescriptor, mode ToolMode) bool {
 func toolEligible(tool ToolDescriptor, profile ToolRouteProfile) bool {
 	if !toolAllowsMode(tool, profile.Mode) {
 		return false
+	}
+	if profile.Mode == ToolModePlanning {
+		if tool.Name != "execute_command" && !tool.PlanningSafe() {
+			return false
+		}
+		return true
 	}
 	if profile.ReadOnly && !tool.PlanningSafe() {
 		return false
@@ -320,6 +336,10 @@ func defaultToolMetadata(tool Tool) ToolMetadata {
 	}
 	if capabilities&CapabilityUseNetwork != 0 {
 		meta.SideEffect = ToolSideEffectNetwork
+	}
+	if tool.Name() == "web_fetch" || tool.Name() == "web_search" {
+		meta.Family = "web"
+		meta.CapabilityTags = []string{"web"}
 	}
 	meta.Inspection = capabilities.InspectionOnly()
 	meta.PersistCallObservation = meta.Inspection

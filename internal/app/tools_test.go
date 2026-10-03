@@ -27,7 +27,7 @@ func TestBuiltinToolsetIsMinimalAndPlanSafe(t *testing.T) {
 		registered = append(registered, descriptor.Name)
 	}
 	sort.Strings(registered)
-	want := []string{"ask_user_question", "delete_file", "execute_command", "exit_plan_mode", "interrupt_agent", "list_agents", "read_file", "rename_file", "replace_in_file", "send_message", "subagent", "todo_write", "wait_agent", "web_fetch", "write_file"}
+	want := []string{"ask_user_question", "delete_file", "execute_command", "exit_plan_mode", "interrupt_agent", "list_agents", "read_file", "rename_file", "replace_in_file", "send_message", "subagent", "todo_write", "wait_agent", "web_fetch", "web_search", "write_file"}
 	if len(registered) != len(want) {
 		t.Fatalf("registered tools = %v, want %v", registered, want)
 	}
@@ -49,16 +49,16 @@ func TestBuiltinToolsetIsMinimalAndPlanSafe(t *testing.T) {
 	visible := map[string]bool{}
 	for _, candidate := range route.Candidates {
 		visible[candidate.Tool.Name] = true
-		if !candidate.Tool.PlanningSafe() {
+		if !candidate.Tool.PlanningSafe() && candidate.Tool.Name != "execute_command" {
 			t.Fatalf("unsafe tool exposed in Plan Mode: %#v", candidate.Tool)
 		}
 	}
-	for _, required := range []string{"ask_user_question", "exit_plan_mode", "list_agents", "read_file", "subagent", "wait_agent"} {
+	for _, required := range []string{"ask_user_question", "execute_command", "exit_plan_mode", "list_agents", "read_file", "subagent", "wait_agent", "web_fetch", "web_search"} {
 		if !visible[required] {
 			t.Fatalf("Plan Mode missing %q: %#v", required, route)
 		}
 	}
-	for _, forbidden := range []string{"write_file", "delete_file", "execute_command", "web_fetch"} {
+	for _, forbidden := range []string{"write_file", "delete_file", "rename_file", "replace_in_file", "todo_write"} {
 		if visible[forbidden] {
 			t.Fatalf("Plan Mode exposed %q", forbidden)
 		}

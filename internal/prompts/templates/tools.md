@@ -7,4 +7,8 @@
 - Treat tool results as evidence. On failure, use the reported path, command, cause, and retry guidance to recover.
 - Use `ask_user_question` only for genuine user-owned decisions that inspection cannot answer.
 - Use `todo_write` only for meaningful multi-step execution work: send the whole list, keep at most one item in progress, and mark completion only after the work is actually complete. Do not use TODOs as a Plan Mode document.
+- **Web exploration**:
+  - Use `web_search` for keyword discovery (finding relevant URLs, documentation, and snippets). Never pass raw URLs or expect full page Markdown from `web_search`.
+  - Use `web_fetch` ONLY when you have a specific HTTP(S) URL to read (from user prompts, code, or `web_search` results). Never pass search queries to `web_fetch`.
+  - Follow the two-step workflow: first `web_search` to find candidate URLs, then `web_fetch` on the top result(s) to read detailed documentation.
 - You may emit `<status>brief action description</status>` to update the active operation indicator, or `<thought>concise reasoning</thought>` when planning complex multi-step changes.

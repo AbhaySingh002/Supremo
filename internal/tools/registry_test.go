@@ -75,6 +75,7 @@ func TestCatalogPreservesReadOnlyAndSideProfileBoundaries(t *testing.T) {
 		{catalogTool{name: "write_file", caps: CapabilityWriteWorkspace}, ToolMetadata{CanonicalName: "write_file", Family: "filesystem", CapabilityTags: []string{"write"}, Access: ToolAccessWrite, SideEffect: ToolSideEffectWorkspace}},
 		{catalogTool{name: "execute_command", caps: CapabilityExecuteProcess}, ToolMetadata{CanonicalName: "execute_command", Family: "shell", CapabilityTags: []string{"execute"}, Access: ToolAccessDestructive, SideEffect: ToolSideEffectProcess}},
 		{catalogTool{name: "web_fetch", caps: CapabilityUseNetwork}, ToolMetadata{CanonicalName: "web_fetch", Family: "web", CapabilityTags: []string{"fetch"}, Access: ToolAccessRead, SideEffect: ToolSideEffectNetwork}},
+		{catalogTool{name: "web_search", caps: CapabilityUseNetwork}, ToolMetadata{CanonicalName: "web_search", Family: "web", CapabilityTags: []string{"search"}, Access: ToolAccessRead, SideEffect: ToolSideEffectNetwork}},
 	}
 	for _, entry := range entries {
 		if err := registry.Register(entry.tool, entry.meta); err != nil {
@@ -89,12 +90,12 @@ func TestCatalogPreservesReadOnlyAndSideProfileBoundaries(t *testing.T) {
 	planning := catalog.Route(ToolRouteProfile{Mode: ToolModePlanning, ReadOnly: true, ResearchOnly: true})
 	got := make([]string, 0, len(planning.Candidates))
 	for _, candidate := range planning.Candidates {
-		if !candidate.Tool.PlanningSafe() {
+		if !candidate.Tool.PlanningSafe() && candidate.Tool.Name != "execute_command" {
 			t.Fatalf("unsafe planning tool: %#v", candidate.Tool)
 		}
 		got = append(got, candidate.Tool.Name)
 	}
-	if strings.Join(got, ",") != "glob,read_file" {
+	if strings.Join(got, ",") != "execute_command,glob,read_file,web_fetch,web_search" {
 		t.Fatalf("planning route = %v", got)
 	}
 	if side := catalog.Route(ToolRouteProfile{Mode: ToolModeSide}); len(side.Candidates) != 0 {

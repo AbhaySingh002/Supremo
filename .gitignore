@@ -42,3 +42,7 @@ skills-lock.json
 .vscode
 deepseek-harness
 deepseek-harness/supremo
+
+# zcode
+.zcode/
+.zcodeignore

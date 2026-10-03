@@ -57,3 +57,22 @@ func TestRegistryRejectsInvalidArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestRegistryParsesQuotedArguments(t *testing.T) {
+	registry := NewRegistry()
+	intent, handled, err := registry.Parse(`/rename-session "Feature Architecture"`)
+	if err != nil || !handled {
+		t.Fatalf("Parse failed: handled=%t err=%v", handled, err)
+	}
+	if len(intent.Args) != 1 || intent.Args[0] != "Feature Architecture" {
+		t.Fatalf("expected single quoted arg, got %v", intent.Args)
+	}
+
+	intent, handled, err = registry.Parse(`/plan "refactor cache" secondary`)
+	if err != nil || !handled {
+		t.Fatalf("Parse failed: handled=%t err=%v", handled, err)
+	}
+	if len(intent.Args) != 2 || intent.Args[0] != "refactor cache" || intent.Args[1] != "secondary" {
+		t.Fatalf("expected parsed quoted args, got %v", intent.Args)
+	}
+}

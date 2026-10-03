@@ -25,7 +25,8 @@ func registerBuiltinTools(registry *tools.Registry) error {
 		{&filesystem.RenameFile{}, writeFS("rename_file", true)},
 		{&filesystem.DeleteFile{}, tools.ToolMetadata{CanonicalName: "delete_file", Family: "filesystem", CapabilityTags: []string{"filesystem.write", "delete", "remove", "clean"}, Access: tools.ToolAccessDestructive, SideEffect: tools.ToolSideEffectWorkspace, RequiresApproval: true}},
 		{&terminal.ExecuteCommand{}, tools.ToolMetadata{CanonicalName: "execute_command", Family: "shell", CapabilityTags: []string{"shell.execute", "terminal", "command", "exec", "run", "open", "launch", "start", "serve", "process", "browse", "preview"}, Access: tools.ToolAccessDestructive, SideEffect: tools.ToolSideEffectProcess, RequiresApproval: true}},
-		{&web.WebFetch{}, tools.ToolMetadata{CanonicalName: "web_fetch", Family: "web", CapabilityTags: []string{"web.search", "fetch", "http", "url", "download"}, Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNetwork, ParallelSafe: true}},
+		{&web.WebFetch{}, tools.ToolMetadata{CanonicalName: "web_fetch", Family: "web", CapabilityTags: []string{"web.fetch", "fetch", "http", "url", "download"}, Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNetwork, ParallelSafe: true}},
+		{&web.WebSearch{}, tools.ToolMetadata{CanonicalName: "web_search", Family: "web", CapabilityTags: []string{"web.search", "search", "query", "find", "links"}, Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNetwork, ParallelSafe: true}},
 		{&tools.TodoWrite{}, tools.ToolMetadata{CanonicalName: "todo_write", Family: "task", CapabilityTags: []string{"task", "todo", "checklist"}, Access: tools.ToolAccessWrite, SideEffect: tools.ToolSideEffectWorkspace}},
 	}
 	for _, entry := range entries {

@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	zone "github.com/lrstanley/bubblezone"
 
+	"github.com/AbhaySingh002/supremo/internal/hostexec"
 	"github.com/AbhaySingh002/supremo/internal/ui/rendering"
 )
 
@@ -332,7 +333,7 @@ func FormatArguments(tool, arguments string) string {
 					args = append(args, text)
 				}
 			}
-			command = strings.TrimSpace(command + " " + strings.Join(args, " "))
+			command = hostexec.QuoteArgs(command, args)
 		}
 		if command != "" {
 			lines := []string{"Shell", "$ " + command}

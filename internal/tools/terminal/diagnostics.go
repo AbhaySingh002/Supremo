@@ -3,6 +3,8 @@ package terminal
 import (
 	"regexp"
 	"strings"
+
+	"github.com/AbhaySingh002/supremo/internal/hostexec"
 )
 
 const commandTailBytes = 4000
@@ -29,7 +31,7 @@ func diagnoseCommand(command string, args []string, out CommandOutput) commandDi
 	stdout, stderr := string(out.Stdout), string(out.Stderr)
 	combined := stdout + "\n" + stderr
 	return commandDiagnostics{
-		Command:     strings.TrimSpace(command + " " + strings.Join(args, " ")),
+		Command:     strings.TrimSpace(hostexec.QuoteArgs(command, args)),
 		ExitCode:    out.ExitCode,
 		StdoutTail:  tailBytes(stdout, commandTailBytes),
 		StderrTail:  tailBytes(stderr, commandTailBytes),
