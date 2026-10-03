@@ -40,8 +40,6 @@ skills-lock.json
 .supremo-dev/
 .claude/
 .vscode
-deepseek-harness
-deepseek-harness/supremo
 
 # zcode
 .zcode/

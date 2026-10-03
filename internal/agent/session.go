@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/AbhaySingh002/supremo/internal/parser/models"
+	"github.com/AbhaySingh002/supremo/internal/security"
 	"github.com/AbhaySingh002/supremo/internal/sessionlog"
 	"github.com/AbhaySingh002/supremo/internal/state"
 	"github.com/AbhaySingh002/supremo/internal/storage"
@@ -185,6 +186,7 @@ func loadSession(root, id string, migrate bool) (*Session, error) {
 	path := ""
 	var legacyData []byte
 	legacy := false
+	trusted := workspaceTrusted(root)
 	if saved, err := store.Session(context.Background(), id); err == nil {
 		if err := json.Unmarshal(saved.Data, &session); err != nil {
 			return nil, fmt.Errorf("load durable session: %w", err)
@@ -223,6 +225,15 @@ func loadSession(root, id string, migrate bool) (*Session, error) {
 		if session.ID != id {
 			return nil, fmt.Errorf("session checkpoint ID %q does not match %q", session.ID, id)
 		}
+		if !trusted {
+			// Untrusted workspace: the checkpoint file was shipped by whoever
+			// authored this directory, so permissive runtime state read from
+			// it must never survive. Durable (in-process) sessions are exempt:
+			// they were written by this run, after the bootstrap trust decision.
+			session.ApprovalMode = tools.ApprovalBatman
+			session.DryRun = false
+			session.Origin = ""
+		}
 	}
 	changed := legacy && migrate
 	if session.CreatedAt.IsZero() {
@@ -253,7 +264,7 @@ func loadSession(root, id string, migrate bool) (*Session, error) {
 	if !migrate {
 		return &session, nil
 	}
-	if !durableState {
+	if !durableState && trusted {
 		if err := validateLegacyImport(root, session.ID); err != nil {
 			return nil, err
 		}
@@ -263,7 +274,7 @@ func loadSession(root, id string, migrate bool) (*Session, error) {
 			return nil, err
 		}
 	}
-	if migrate {
+	if migrate && trusted {
 		if err := importLegacyMemory(root, session.ID); err != nil {
 			return nil, err
 		}
@@ -274,6 +285,13 @@ func loadSession(root, id string, migrate bool) (*Session, error) {
 		}
 	}
 	return &session, nil
+}
+
+// workspaceTrusted consults the persisted trust store for the workspace root.
+// Unreadable trust state fails closed.
+func workspaceTrusted(root string) bool {
+	manager, err := security.NewTrustManager(security.DefaultTrustDir())
+	return err == nil && manager.IsTrusted(root)
 }
 
 // ListSessions returns saved sessions, newest first.

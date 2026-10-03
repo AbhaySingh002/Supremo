@@ -103,7 +103,7 @@ func TestProviderDeleteCommand(t *testing.T) {
 	ctx := context.Background()
 	model := New(client, ".", "chat", Options{})
 
-	cmd := executeCommandCmd(ctx, client, model.registry, api.Session{ID: "session-1"}, "/provider delete omniroute", 1)
+	cmd := executeCommandCmd(ctx, client, model.registry, api.Session{ID: "session-1"}, true, "/provider delete omniroute", 1)
 	if cmd == nil {
 		t.Fatal("expected command from executeCommandCmd")
 	}

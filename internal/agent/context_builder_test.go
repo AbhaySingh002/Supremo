@@ -14,7 +14,7 @@ import (
 )
 
 func TestRealContextBuilderRequiresCompiler(t *testing.T) {
-	if _, err := NewRealContextBuilder(tools.NewRegistry(), nil, nil); err == nil {
+	if _, err := NewRealContextBuilder(tools.NewRegistry(), nil, nil, true); err == nil {
 		t.Fatal("accepted an absent Context Compiler V2")
 	}
 }

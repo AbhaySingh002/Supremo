@@ -160,6 +160,11 @@ func (a *Agent) taskContext(ctx context.Context, session *Session) (context.Cont
 	// terminal state; tool count and elapsed time are not completion criteria.
 	ctx, cancel := context.WithCancel(ctx)
 	ctx = tools.WithWorkspace(ctx, a.workspace)
+	if !workspaceTrusted(a.workspace) {
+		// Restricted Mode: the user did not trust this workspace, so the
+		// session runs read-only regardless of its saved approval policy.
+		ctx = tools.WithReadOnly(ctx)
+	}
 	ctx = tools.WithDryRun(ctx, session.DryRun)
 	if session.Origin == "subagent" {
 		ctx = tools.WithDelegated(ctx)

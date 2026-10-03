@@ -60,6 +60,10 @@ func (m Model) HeaderView() string {
 		m.styles.Title.Render("SUPREMO"),
 	}
 
+	if !m.trusted {
+		parts = append(parts, m.styles.Warning.Render("RESTRICTED"))
+	}
+
 	if m.workspace != "" {
 		parts = append(parts, m.styles.Muted.Render(shortenPath(m.workspace)))
 	}
@@ -200,6 +204,13 @@ func (m Model) FooterView() string {
 
 // ApprovalModeView renders the authorization status indicator line.
 func (m Model) ApprovalModeView() string {
+	if !m.trusted {
+		desc := "RESTRICTED · untrusted (type /trust to enable)"
+		if plan := m.planModeStatus(); plan != "" {
+			desc += "  ·  " + plan
+		}
+		return m.styles.Warning.Render(desc)
+	}
 	modeStr := string(m.session.ApprovalMode)
 	desc := approvalModeDescription(modeStr, m.planModeStatus())
 	switch strings.ToLower(modeStr) {

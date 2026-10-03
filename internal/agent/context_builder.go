@@ -24,18 +24,24 @@ type RealContextBuilder struct {
 }
 
 // NewRealContextBuilder creates the only workspace context pipeline.
-func NewRealContextBuilder(registry *tools.Registry, compiler *contextcompiler.Compiler, contextLimit func() int) (*RealContextBuilder, error) {
+// Untrusted workspaces skip repository instruction files entirely so a
+// cloned repository cannot seed the system prompt.
+func NewRealContextBuilder(registry *tools.Registry, compiler *contextcompiler.Compiler, contextLimit func() int, trusted bool) (*RealContextBuilder, error) {
 	if compiler == nil {
 		return nil, fmt.Errorf("context compiler is required")
 	}
 	if registry == nil {
 		return nil, fmt.Errorf("tool registry is required")
 	}
-	workspace, err := os.Getwd()
-	if err != nil {
-		return nil, err
+	project := ""
+	if trusted {
+		workspace, err := os.Getwd()
+		if err != nil {
+			return nil, err
+		}
+		project = loadProjectInstructions(workspace)
 	}
-	return &RealContextBuilder{project: loadProjectInstructions(workspace), registry: registry, contextLimit: contextLimit, compiler: compiler}, nil
+	return &RealContextBuilder{project: project, registry: registry, contextLimit: contextLimit, compiler: compiler}, nil
 }
 
 func (cb *RealContextBuilder) Prepare(ctx context.Context, request ContextRequest) (*PreparedContext, error) {

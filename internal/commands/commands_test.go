@@ -7,7 +7,7 @@ import (
 
 func TestRegistryPreservesCommandSurface(t *testing.T) {
 	want := []string{
-		"/activity", "/approve", "/auth", "/batman", "/cancel", "/clear", "/config", "/context", "/copy", "/delete-session", "/deny", "/diff", "/doctor", "/dry-run", "/endpoint", "/exit", "/export", "/help", "/init", "/krypton", "/mode", "/model", "/models", "/new", "/plan", "/provider", "/rename-session", "/reset", "/session", "/side", "/strict", "/superman", "/tasks", "/tools", "/usage", "/ux",
+		"/activity", "/approve", "/auth", "/batman", "/cancel", "/clear", "/config", "/context", "/copy", "/delete-session", "/deny", "/diff", "/doctor", "/dry-run", "/endpoint", "/exit", "/export", "/help", "/init", "/krypton", "/mode", "/model", "/models", "/new", "/plan", "/provider", "/rename-session", "/reset", "/session", "/side", "/strict", "/superman", "/tasks", "/tools", "/trust", "/usage", "/ux",
 	}
 	items := NewRegistry().List()
 	got := make([]string, len(items))
@@ -31,6 +31,8 @@ func TestRegistryParsesCanonicalIntents(t *testing.T) {
 		{"/batman", ApprovalMode, "batman"},
 		{"/superman", ApprovalMode, "superman"},
 		{"/session switch abc", Session, ""},
+		{"/trust", Trust, ""},
+		{"/trust allow", Trust, ""},
 	}
 	registry := NewRegistry()
 	for _, test := range tests {
@@ -51,7 +53,7 @@ func TestRegistryParsesCanonicalIntents(t *testing.T) {
 }
 
 func TestRegistryRejectsInvalidArguments(t *testing.T) {
-	for _, input := range []string{"/auth visible-key", "/diff now", "/context nope", "/providers", "/unknown"} {
+	for _, input := range []string{"/auth visible-key", "/diff now", "/context nope", "/providers", "/unknown", "/trust invalid"} {
 		if _, handled, err := NewRegistry().Parse(input); !handled || err == nil {
 			t.Fatalf("Parse(%q) = handled %t, err %v", input, handled, err)
 		}

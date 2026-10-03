@@ -14,7 +14,7 @@ import (
 	"github.com/AbhaySingh002/supremo/internal/commands"
 )
 
-func executeCommandCmd(ctx context.Context, client api.Client, registry *commands.Registry, session api.Session, input string, id int) tea.Cmd {
+func executeCommandCmd(ctx context.Context, client api.Client, registry *commands.Registry, session api.Session, trusted bool, input string, id int) tea.Cmd {
 	return func() tea.Msg {
 		intent, handled, err := registry.Parse(input)
 		result := commandResultMsg{id: id, input: input, session: session, intent: intent, err: err}
@@ -27,6 +27,15 @@ func executeCommandCmd(ctx context.Context, client api.Client, registry *command
 		}
 		sessionRequest := api.SessionRequest{SessionID: session.ID}
 		switch intent.Kind {
+		case commands.Trust:
+			if len(intent.Args) == 1 && (intent.Args[0] == "allow" || intent.Args[0] == "yes" || intent.Args[0] == "grant") {
+				result.trustWorkspace = true
+				result.output = "Workspace trusted: full capabilities enabled."
+			} else if trusted {
+				result.output = "Workspace is trusted: full agent capabilities enabled."
+			} else {
+				result.output = "Workspace is currently running in RESTRICTED mode.\nRun /trust allow to trust this folder and enable full agent capabilities."
+			}
 		case commands.Help:
 			var out strings.Builder
 			out.WriteString("Available commands:\n")
@@ -165,7 +174,7 @@ func setPlanModeCmd(ctx context.Context, client api.Client, session api.Session,
 
 func backendIntent(kind commands.Kind) bool {
 	switch kind {
-	case commands.Help, commands.Copy, commands.Exit, commands.Krypton, commands.Diff, commands.SideQuestion, commands.Approve, commands.Deny:
+	case commands.Help, commands.Copy, commands.Exit, commands.Krypton, commands.Diff, commands.SideQuestion, commands.Approve, commands.Deny, commands.Trust:
 		return false
 	default:
 		return true

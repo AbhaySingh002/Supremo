@@ -36,6 +36,7 @@ type commandResultMsg struct {
 	initialize     *api.InitializeResult
 	followupPrompt string
 	switchSession  bool
+	trustWorkspace bool
 	output         string
 	err            error
 }
@@ -571,9 +572,25 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.snapshot != nil {
 			m.applySnapshot(*msg.snapshot)
 		}
+		if msg.trustWorkspace {
+			if m.trustWorkspace != nil {
+				if err := m.trustWorkspace(); err != nil {
+					m.appendEntry(entryError, "trust workspace: "+err.Error())
+				} else {
+					m.trusted = true
+					m.appendEntry(entryStatus, "Workspace trusted: full capabilities enabled.")
+				}
+			} else {
+				m.trusted = true
+				m.appendEntry(entryStatus, "Workspace trusted: full capabilities enabled.")
+			}
+		}
 		if msg.err != nil {
 			m.appendEntry(entryError, m.recoveryError(msg.err))
 		} else if msg.output != "" {
+			if msg.intent.Kind == commands.Trust && !msg.trustWorkspace {
+				m.appendEntry(entryStatus, msg.output)
+			}
 			m.setStatus(conciseCommandOutput(msg.input, msg.output))
 		}
 		if msg.switchSession && msg.err == nil {
@@ -1348,7 +1365,7 @@ func (m Model) submitInput() (tea.Model, tea.Cmd) {
 	if m.active != nil {
 		if _, ok := approvalModeCommand(input); ok {
 			m.resetComposer()
-			return m, executeCommandCmd(m.ctx, m.client, m.registry, m.session, input, 0)
+			return m, executeCommandCmd(m.ctx, m.client, m.registry, m.session, m.trusted, input, 0)
 		}
 		switch {
 		case commandIs(input, "/cancel"):
@@ -1365,7 +1382,7 @@ func (m Model) submitInput() (tea.Model, tea.Cmd) {
 		case commandIs(input, "/help") || commandIs(input, "/activity"):
 			m.resetComposer()
 			m.appendEntry(entryCommand, displayCommand(input))
-			return m, executeCommandCmd(m.ctx, m.client, m.registry, m.session, input, 0)
+			return m, executeCommandCmd(m.ctx, m.client, m.registry, m.session, m.trusted, input, 0)
 		case m.cancelling:
 			if m.queuedInput != "" {
 				m.appendEntry(entryStatus, "One message is already queued until cancellation is complete.")
@@ -2253,7 +2270,7 @@ func (m *Model) cycleApprovalMode() (tea.Model, tea.Cmd) {
 	case "superman":
 		next = "strict"
 	}
-	return m, executeCommandCmd(m.ctx, m.client, m.registry, m.session, "/mode "+next, 0)
+	return m, executeCommandCmd(m.ctx, m.client, m.registry, m.session, m.trusted, "/mode "+next, 0)
 }
 
 func (m *Model) copyLastAssistantResponse() tea.Cmd {

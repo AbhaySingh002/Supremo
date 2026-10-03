@@ -12,8 +12,10 @@ import (
 	contextcompiler "github.com/AbhaySingh002/supremo/internal/context"
 	interactionbroker "github.com/AbhaySingh002/supremo/internal/interaction"
 	"github.com/AbhaySingh002/supremo/internal/interaction/questions"
+	"github.com/AbhaySingh002/supremo/internal/logging"
 	"github.com/AbhaySingh002/supremo/internal/parser/models"
 	"github.com/AbhaySingh002/supremo/internal/providers"
+	"github.com/AbhaySingh002/supremo/internal/security"
 	"github.com/AbhaySingh002/supremo/internal/state"
 	"github.com/AbhaySingh002/supremo/internal/tools"
 )
@@ -56,6 +58,7 @@ type App struct {
 	Context         *contextcompiler.Compiler
 	Backend         *backend.Service
 	Workspace       string
+	Trusted         bool
 }
 
 // New constructs the application, initializing and wiring together all subsystems.
@@ -70,6 +73,30 @@ func NewWithRuntimeOverrides(overrides providers.RuntimeOverrides) (*App, error)
 	if err != nil {
 		return nil, fmt.Errorf("find workspace: %w", err)
 	}
+
+	// Workspace trust gate: the working directory is untrusted until the user
+	// explicitly trusts it. The decision gates repository instruction loading,
+	// session state restoration, and tool approval policy. Unreadable trust
+	// state or a failed prompt fails closed to restricted mode.
+	trusted := false
+	if trustManager, err := security.NewTrustManager(security.DefaultTrustDir()); err != nil {
+		logging.Warn("workspace trust state unavailable (%v); running restricted", err)
+	} else if trusted = trustManager.IsTrusted(workspace); !trusted {
+		prompted, err := security.PromptWorkspaceTrust(workspace)
+		if err != nil {
+			if errors.Is(err, security.ErrCanceled) {
+				return nil, err
+			}
+			logging.Warn("workspace trust prompt failed (%v); running restricted", err)
+		} else if prompted {
+			if err := trustManager.Trust(workspace); err != nil {
+				logging.Warn("could not persist workspace trust (%v)", err)
+			}
+			trusted = true
+		}
+	}
+	ctx = security.WithWorkspaceTrust(ctx, trusted)
+
 	store, err := state.OpenContext(ctx, workspace)
 	if err != nil {
 		return nil, fmt.Errorf("open workspace state: %w", err)
@@ -113,7 +140,7 @@ func NewWithRuntimeOverrides(overrides providers.RuntimeOverrides) (*App, error)
 
 	// 6. Load the fixed prompt templates once.
 	compiler := contextcompiler.New(store)
-	contextBuilder, err := agent.NewRealContextBuilder(registry, compiler, providerManager.ContextLimit)
+	contextBuilder, err := agent.NewRealContextBuilder(registry, compiler, providerManager.ContextLimit, trusted)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load prompts: %w", err)
 	}
@@ -158,6 +185,7 @@ func NewWithRuntimeOverrides(overrides providers.RuntimeOverrides) (*App, error)
 		Context:         compiler,
 		Backend:         backendService,
 		Workspace:       workspace,
+		Trusted:         trusted,
 	}, nil
 }
 
@@ -180,4 +208,21 @@ func (a *App) Close() error {
 		stateErr = state.CloseWorkspace(a.Workspace)
 	}
 	return errors.Join(backendErr, subagentErr, runtimeErr, stateErr)
+}
+
+// TrustWorkspace marks the workspace as trusted in the persistent trust store
+// and enables trusted execution for the running application.
+func (a *App) TrustWorkspace() error {
+	if a == nil || a.Workspace == "" {
+		return fmt.Errorf("application workspace unavailable")
+	}
+	manager, err := security.NewTrustManager(security.DefaultTrustDir())
+	if err != nil {
+		return fmt.Errorf("open trust store: %w", err)
+	}
+	if err := manager.Trust(a.Workspace); err != nil {
+		return fmt.Errorf("trust workspace: %w", err)
+	}
+	a.Trusted = true
+	return nil
 }
