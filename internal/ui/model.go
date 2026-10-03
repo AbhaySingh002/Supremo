@@ -1721,6 +1721,8 @@ func (m Model) conciseToolLabel(tool, status, arguments string) string {
 		return "Running " + tool + "…"
 	case "web_fetch":
 		return "Fetching reference…"
+	case "web_search":
+		return "Searching the web…"
 	case "execute_command":
 		return conciseCommandLabel(toolArgument(arguments, "command"), toolArguments(arguments, "args"), status)
 	default:

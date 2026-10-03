@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AbhaySingh002/supremo/internal/hostexec"
 	"github.com/AbhaySingh002/supremo/internal/tools"
 )
 
@@ -85,9 +86,9 @@ func (t *ExecuteCommand) Execute(ctx context.Context, input any) (*tools.ToolRes
 		return nil, err
 	}
 
-	// Validate command is not empty
-	if parsed.Command == "" {
-		return tools.BuildToolResult(false, "Command cannot be empty", nil), nil
+	bin, args, err := hostexec.DecomposeCommand(parsed.Command, parsed.Args)
+	if err != nil {
+		return tools.BuildToolResult(false, err.Error(), nil), nil
 	}
 
 	// Set default timeout
@@ -100,7 +101,7 @@ func (t *ExecuteCommand) Execute(ctx context.Context, input any) (*tools.ToolRes
 	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(cmdCtx, parsed.Command, parsed.Args...)
+	cmd := exec.CommandContext(cmdCtx, bin, args...)
 
 	cmd.Dir = tools.Workspace(ctx)
 	if cmd.Dir == "" {
@@ -114,19 +115,13 @@ func (t *ExecuteCommand) Execute(ctx context.Context, input any) (*tools.ToolRes
 		cmd.Dir = directory
 	}
 	if len(parsed.Environment) > 0 {
-		keys := make([]string, 0, len(parsed.Environment))
 		for key, value := range parsed.Environment {
 			if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(value, '\x00') {
 				return tools.BuildToolResult(false, "Environment contains an invalid name or value", nil), nil
 			}
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		cmd.Env = cmd.Environ()
-		for _, key := range keys {
-			cmd.Env = append(cmd.Env, key+"="+parsed.Environment[key])
 		}
 	}
+	cmd.Env = sanitizeEnvironment(cmd.Environ(), parsed.Environment)
 
 	// Execute command and capture output
 	cmdOutput, err := ExecuteCommandWithOutput(cmdCtx, cmd)
@@ -135,7 +130,7 @@ func (t *ExecuteCommand) Execute(ctx context.Context, input any) (*tools.ToolRes
 	}
 
 	exitCode := cmdOutput.ExitCode
-	output := diagnoseCommand(parsed.Command, parsed.Args, cmdOutput)
+	output := diagnoseCommand(bin, args, cmdOutput)
 	success := exitCode == 0
 	message := "Command executed"
 	if cmdOutput.TimedOut {
@@ -147,4 +142,35 @@ func (t *ExecuteCommand) Execute(ctx context.Context, input any) (*tools.ToolRes
 	}
 
 	return tools.BuildSerializedToolResult(success, message, output), nil
+}
+
+// sanitizeEnvironment strips inherited entries that can hijack non-interactive
+// commands, forces pagers to cat, and appends the tool's custom variables.
+func sanitizeEnvironment(env []string, custom map[string]string) []string {
+	strip := map[string]bool{
+		"BASH_ENV": true, "ENV": true, "PROMPT_COMMAND": true,
+		"GIT_EXTERNAL_DIFF": true, "LD_PRELOAD": true, "DYLD_INSERT_LIBRARIES": true,
+		"PAGER": true, "GIT_PAGER": true,
+	}
+	var cleaned []string
+	for _, entry := range env {
+		name := strings.SplitN(entry, "=", 2)[0]
+		if !strip[name] {
+			cleaned = append(cleaned, entry)
+		}
+	}
+	cleaned = append(cleaned, "PAGER=cat", "GIT_PAGER=cat")
+	if len(custom) > 0 {
+		keys := make([]string, 0, len(custom))
+		for k := range custom {
+			if !strip[k] {
+				keys = append(keys, k)
+			}
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			cleaned = append(cleaned, k+"="+custom[k])
+		}
+	}
+	return cleaned
 }

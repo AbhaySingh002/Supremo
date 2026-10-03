@@ -373,12 +373,13 @@ func TestPlanResearchCompilerExposesAllEligibleInspectionTools(t *testing.T) {
 	catalog := tools.ToolCatalog{Tools: []tools.ToolDescriptor{
 		read("glob"), read("grep"), read("read_file"),
 		{Name: "web_fetch", Family: "web", CapabilityTags: []string{"web.search"}, InputSchema: []byte(`{"type":"object"}`), Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNetwork, SupportedModes: []tools.ToolMode{tools.ToolModePlanning}, SchemaTokens: 4},
+		{Name: "web_search", Family: "web", CapabilityTags: []string{"web.search"}, InputSchema: []byte(`{"type":"object"}`), Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNetwork, SupportedModes: []tools.ToolMode{tools.ToolModePlanning}, SchemaTokens: 4},
 	}}
 	prompt, err := New(store).Compile(ctx, Request{SessionID: "chat", Objective: "map symbols", Control: "control", ContextLimit: 4096, ToolCatalog: catalog, ToolMode: tools.ToolModePlanning, ToolReadOnly: true, ToolResearchOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"glob", "grep", "read_file"}
+	want := []string{"glob", "grep", "read_file", "web_fetch", "web_search"}
 	if strings.Join(prompt.ActiveTools, ",") != strings.Join(want, ",") {
 		t.Fatalf("plan research tools = %#v, want %#v", prompt.ActiveTools, want)
 	}

@@ -233,3 +233,14 @@ func mustURL(t *testing.T, value string) *url.URL {
 	}
 	return parsed
 }
+
+func TestWebFetch_InvalidURLRecoveryHint(t *testing.T) {
+	tool := &WebFetch{}
+	res, err := tool.Execute(context.Background(), map[string]any{"url": "golang best practices 2026"})
+	if err != nil || res.Success {
+		t.Fatalf("expected failed result for keywords, got %v, %#v", err, res)
+	}
+	if !strings.Contains(res.Message, "web_search tool instead") {
+		t.Errorf("expected recovery hint pointing to web_search, got: %s", res.Message)
+	}
+}

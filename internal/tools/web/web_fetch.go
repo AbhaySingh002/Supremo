@@ -88,7 +88,7 @@ func (t *WebFetch) Name() string { return "web_fetch" }
 func (t *WebFetch) Capabilities() tools.CapabilitySet { return tools.CapabilityUseNetwork }
 
 func (t *WebFetch) Description() string {
-	return "Fetches content from a specified URL, extracts the primary readable content, and converts it into clean Markdown suitable for LLM processing."
+	return "Fetches and converts a specific web page into clean, readable Markdown. Use this tool ONLY when you already have a target HTTP or HTTPS URL (e.g. from user prompt, codebase, or prior web_search result). Do NOT use this tool to search for keywords or discover links—use web_search for discovery."
 }
 
 func (t *WebFetch) Schema() any {
@@ -97,7 +97,7 @@ func (t *WebFetch) Schema() any {
 		"properties": map[string]any{
 			"url": map[string]any{
 				"type":        "string",
-				"description": "The HTTP or HTTPS URL to fetch",
+				"description": "The specific HTTP or HTTPS URL of the page to fetch (e.g. 'https://docs.example.com/api'). Must be a valid URL, not search keywords.",
 			},
 			"timeout_seconds": map[string]any{
 				"type":        "integer",
@@ -116,7 +116,7 @@ func (t *WebFetch) Execute(ctx context.Context, input any) (*tools.ToolResult, e
 	}
 	target, err := url.ParseRequestURI(strings.TrimSpace(parsed.URL))
 	if err != nil || validateWebFetchURL(target) != nil {
-		return tools.BuildToolResult(false, "URL must be a valid HTTP(S) URL", nil), nil
+		return tools.BuildToolResult(false, "Invalid URL: web_fetch requires a full HTTP(S) URL (e.g. 'https://example.com/page'). If you are trying to search the web using keywords, use the web_search tool instead.", nil), nil
 	}
 	if parsed.TimeoutSeconds < 0 || int64(parsed.TimeoutSeconds) > (1<<63-1)/int64(time.Second) {
 		return tools.BuildToolResult(false, "timeout_seconds must be a positive integer", nil), nil

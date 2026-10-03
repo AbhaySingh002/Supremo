@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/AbhaySingh002/supremo/internal/hostexec"
 )
 
 type Kind string
@@ -88,7 +90,7 @@ func (r *Registry) Parse(input string) (Intent, bool, error) {
 	if !strings.HasPrefix(strings.TrimSpace(input), "/") {
 		return Intent{}, false, nil
 	}
-	parts := strings.Fields(input)
+	parts := hostexec.SplitWords(input)
 	if len(parts) == 0 {
 		return Intent{}, false, nil
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	zone "github.com/lrstanley/bubblezone"
 
+	"github.com/AbhaySingh002/supremo/internal/hostexec"
 	"github.com/AbhaySingh002/supremo/internal/ui/components"
 )
 
@@ -53,7 +54,7 @@ func toolFamilyFor(tool string) toolFamily {
 		return toolRename
 	case "git_status", "git_diff", "git_log":
 		return toolGit
-	case "web_fetch":
+	case "web_fetch", "web_search":
 		return toolWeb
 	case "subagent", "list_agents", "send_message", "wait_agent", "interrupt_agent":
 		return toolAgent
@@ -150,6 +151,8 @@ func (m Model) formatToolSummary(tool, status, arguments string) string {
 		return withTarget("Interrupted agent", quotedToolTarget(firstToolArg(arguments, "agent_id", "id")))
 	case "web_fetch":
 		return "Fetched " + truncate(toolArgument(arguments, "url"), 50)
+	case "web_search":
+		return "Searched " + truncate(toolArgument(arguments, "query"), 50)
 	default:
 		return strings.ReplaceAll(tool, "_", " ")
 	}
@@ -599,7 +602,7 @@ func (m Model) toolInvocation(tool, arguments string) string {
 	if tool == "execute_command" || tool == "local_shell" {
 		command := toolArgument(arguments, "command")
 		if args := toolArguments(arguments, "args"); len(args) > 0 {
-			command = strings.TrimSpace(command + " " + strings.Join(args, " "))
+			command = hostexec.QuoteArgs(command, args)
 		}
 		if command != "" {
 			return "$ " + command

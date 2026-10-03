@@ -269,14 +269,15 @@ func TestManagerReadOnlyUsesCapabilitiesInsteadOfToolNames(t *testing.T) {
 	}
 }
 
-func TestManagerPlanResearchAllowsOnlyLocalInspection(t *testing.T) {
+func TestManagerPlanResearchAllowsInspectionAndWeb(t *testing.T) {
 	registry := NewRegistry()
 	registered := map[string]*managerTestTool{}
 	for name, caps := range map[string]CapabilitySet{
 		"read_file":       CapabilityReadWorkspace,
 		"write_file":      CapabilityWriteWorkspace,
 		"execute_command": CapabilityExecuteProcess,
-		"web_fetch":       CapabilityReadWorkspace | CapabilityUseNetwork,
+		"web_fetch":       CapabilityUseNetwork,
+		"web_search":      CapabilityUseNetwork,
 	} {
 		tool := &managerTestTool{name: name, capabilities: caps}
 		registered[name] = tool
@@ -285,14 +286,23 @@ func TestManagerPlanResearchAllowsOnlyLocalInspection(t *testing.T) {
 		}
 	}
 	manager := NewManager(registry)
-	ctx := WithActiveTools(WithResearchOnly(WithApprovalMode(context.Background(), ApprovalSuperman)), []string{"read_file", "write_file", "execute_command", "web_fetch"})
+	ctx := WithActiveTools(WithResearchOnly(WithApprovalMode(context.Background(), ApprovalSuperman)), []string{"read_file", "write_file", "execute_command", "web_fetch", "web_search"})
 	if _, err := manager.Execute(ctx, "read_file", map[string]any{"path": "README.md"}); err != nil || registered["read_file"].calls != 1 {
 		t.Fatalf("local read was not allowed: err=%v calls=%d", err, registered["read_file"].calls)
 	}
-	for _, name := range []string{"write_file", "execute_command", "web_fetch"} {
-		if _, err := manager.Execute(ctx, name, map[string]any{}); err == nil || !strings.Contains(err.Error(), "not allowed during local plan research") || registered[name].calls != 0 {
-			t.Fatalf("plan research ran %s: err=%v calls=%d", name, err, registered[name].calls)
-		}
+	if _, err := manager.Execute(ctx, "web_fetch", map[string]any{"url": "https://example.com"}); err != nil || registered["web_fetch"].calls != 1 {
+		t.Fatalf("web_fetch was not allowed during plan research: err=%v calls=%d", err, registered["web_fetch"].calls)
+	}
+	if _, err := manager.Execute(ctx, "web_search", map[string]any{"query": "golang"}); err != nil || registered["web_search"].calls != 1 {
+		t.Fatalf("web_search was not allowed during plan research: err=%v calls=%d", err, registered["web_search"].calls)
+	}
+	// execute_command passes the research gate itself; the Plan Mode guard
+	// vets its command line (see capabilities/plan policy tests).
+	if _, err := manager.Execute(ctx, "execute_command", map[string]any{"command": "ls"}); err != nil || registered["execute_command"].calls != 1 {
+		t.Fatalf("execute_command was not allowed through plan research: err=%v calls=%d", err, registered["execute_command"].calls)
+	}
+	if _, err := manager.Execute(ctx, "write_file", map[string]any{}); err == nil || !strings.Contains(err.Error(), "not allowed during local plan research") || registered["write_file"].calls != 0 {
+		t.Fatalf("plan research ran write_file: err=%v calls=%d", err, registered["write_file"].calls)
 	}
 }
 

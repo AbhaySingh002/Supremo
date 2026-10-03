@@ -148,11 +148,9 @@ func (m *Manager) Execute(
 		return result, nil
 	}
 	if IsResearchOnly(ctx) {
-		descriptor, err := m.registry.Descriptor(name)
-		if err != nil {
-			return nil, err
-		}
-		if !descriptor.PlanningSafe() {
+		// execute_command is vetted command-by-command by the Plan Mode guard;
+		// here it only needs to pass the read-only context gate below.
+		if name != "execute_command" && !desc.PlanningSafe() {
 			logging.Warn("Tool execution denied during plan research (not safe: tool=%s)", name)
 			err := classify(ErrorClassPermission, fmt.Errorf("tool %q is not allowed during local plan research", name))
 			recordLifecycle(ctx, Lifecycle{Tool: name, Status: "denied", Input: input, Error: err})
@@ -168,7 +166,7 @@ func (m *Manager) Execute(
 		recordLifecycle(ctx, Lifecycle{Tool: name, Status: "failed", Input: input, Result: result, Arguments: arguments})
 		return result, nil
 	}
-	if IsReadOnly(ctx) && !desc.PlanningSafe() {
+	if IsReadOnly(ctx) && !desc.ReadOnlySafe() {
 		logging.Warn("Tool execution denied in read-only context (tool=%s)", name)
 		err := classify(ErrorClassPermission, fmt.Errorf("tool %q is not allowed in a read-only execution context", name))
 		recordLifecycle(ctx, Lifecycle{Tool: name, Status: "denied", Input: input, Error: err, Arguments: arguments})
