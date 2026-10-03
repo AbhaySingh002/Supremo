@@ -123,7 +123,7 @@ func TestExitQuitsWhenNoRunIsActive(t *testing.T) {
 
 func TestIdleCancelDisablesPlanModeThroughAPI(t *testing.T) {
 	session := api.Session{ID: "chat", Revision: 4, PlanMode: true}
-	message := executeCommandCmd(context.Background(), sessionTestClient{}, New(nil, ".", "chat", Options{}).registry, session, "/cancel", 1)().(commandResultMsg)
+	message := executeCommandCmd(context.Background(), sessionTestClient{}, New(nil, ".", "chat", Options{}).registry, session, true, "/cancel", 1)().(commandResultMsg)
 	if message.err != nil || message.session.PlanMode || message.output != "Plan Mode cancelled." {
 		t.Fatalf("idle cancel result = %#v", message)
 	}

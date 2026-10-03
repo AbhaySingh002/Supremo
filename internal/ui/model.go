@@ -161,10 +161,12 @@ type activityEvent struct {
 // Options contains frontend-host behavior that cannot travel over the backend
 // API. Clipboard, shell execution, and export remain package-local.
 type Options struct {
-	Context  context.Context
-	Shutdown context.CancelFunc
-	Purge    func(context.Context) error
-	Debug    bool
+	Context        context.Context
+	Shutdown       context.CancelFunc
+	Purge          func(context.Context) error
+	Debug          bool
+	Trusted        bool
+	TrustWorkspace func() error
 }
 
 const (
@@ -303,6 +305,9 @@ type Model struct {
 	terminalFocused bool
 	workspaceInfo   workspaceState
 	tokenBar        progress.Model
+
+	trusted        bool
+	trustWorkspace func() error
 }
 
 func (m *Model) openProviderSelector() {
@@ -648,6 +653,8 @@ func New(client api.Client, workspace, sessionID string, options Options) Model 
 		width:           80,
 		height:          24,
 		terminalFocused: true,
+		trusted:         options.Trusted,
+		trustWorkspace:  options.TrustWorkspace,
 	}
 	m.initialFocus = m.input.Focus()
 	m.debug = options.Debug
@@ -1577,7 +1584,7 @@ func (m *Model) startCommand(input string) tea.Cmd {
 	if strings.HasPrefix(input, "/plan") {
 		m.setStatus("Planning…")
 	}
-	return tea.Batch(executeCommandCmd(ctx, m.client, m.registry, m.session, input, id), m.startSpinner())
+	return tea.Batch(executeCommandCmd(ctx, m.client, m.registry, m.session, m.trusted, input, id), m.startSpinner())
 }
 
 func (m *Model) startShell(command string) tea.Cmd {

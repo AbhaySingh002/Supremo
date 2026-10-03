@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/AbhaySingh002/supremo/internal/parser/models"
+	"github.com/AbhaySingh002/supremo/internal/security"
 	"github.com/AbhaySingh002/supremo/internal/state"
 )
 
@@ -78,7 +79,17 @@ func TestDurableTranscriptToolArtifact(t *testing.T) {
 }
 
 func TestDurableTranscriptArchiveAndLegacyImport(t *testing.T) {
+	// Legacy import only runs in workspaces the user has explicitly trusted.
+	trustDir := t.TempDir()
+	t.Setenv("SUPREMO_DATA_DIR", trustDir)
 	root, session, transcript := openDurableTranscript(t)
+	trust, err := security.NewTrustManager(trustDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := trust.Trust(root); err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
 	if err := transcript.Append(ctx, session.ID, models.Message{Role: models.RoleUser, Content: "archive me"}); err != nil {
 		t.Fatal(err)

@@ -48,6 +48,7 @@ const (
 	Model        Kind = "model"
 	Config       Kind = "config"
 	Context      Kind = "context"
+	Trust        Kind = "trust"
 )
 
 // Intent is a validated command request. Value carries a canonical alias
@@ -146,6 +147,7 @@ func standardCommands() []Command {
 		cmd("/model", "Refresh and choose across configured providers", Model, between(0, 1)),
 		cmd("/config", "View, reload, or update embedding configuration", Config, configArgs),
 		cmd("/context", "Inspect compiled request context", Context, contextArgs),
+		cmd("/trust", "View or grant workspace trust", Trust, trustArgs),
 	}
 }
 
@@ -220,4 +222,11 @@ func contextArgs(args []string) error {
 		return nil
 	}
 	return fmt.Errorf("usage: /context <status|show>")
+}
+
+func trustArgs(args []string) error {
+	if len(args) == 0 || len(args) == 1 && (args[0] == "allow" || args[0] == "yes" || args[0] == "grant" || args[0] == "status") {
+		return nil
+	}
+	return fmt.Errorf("usage: /trust [allow|status]")
 }

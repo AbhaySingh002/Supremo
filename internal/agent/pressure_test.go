@@ -244,7 +244,7 @@ func TestStepStopsAfterThreePressureRecoveryPassesWithoutCommittingRequests(t *t
 	}
 	registry := tools.NewRegistry()
 	compiler := contextcompiler.New(store)
-	builder, err := NewRealContextBuilder(registry, compiler, func() int { return 10_000 })
+	builder, err := NewRealContextBuilder(registry, compiler, func() int { return 10_000 }, true)
 	if err != nil {
 		t.Fatal(err)
 	}

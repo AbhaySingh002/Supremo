@@ -18,6 +18,7 @@ import (
 	"github.com/AbhaySingh002/supremo/internal/app"
 	"github.com/AbhaySingh002/supremo/internal/logging"
 	"github.com/AbhaySingh002/supremo/internal/providers"
+	"github.com/AbhaySingh002/supremo/internal/security"
 	httptransport "github.com/AbhaySingh002/supremo/internal/transport/http"
 	"github.com/AbhaySingh002/supremo/internal/ui"
 )
@@ -48,6 +49,9 @@ func main() {
 
 	application, err := app.NewWithRuntimeOverrides(options.overrides)
 	if err != nil {
+		if errors.Is(err, security.ErrCanceled) {
+			os.Exit(0)
+		}
 		fmt.Fprintf(os.Stderr, "Initialization error: %v\n", err)
 		logging.Error("Application initialization error: %v", err)
 		os.Exit(1)
@@ -92,6 +96,10 @@ func main() {
 	}
 	model := ui.New(application.Backend, application.Workspace, session.ID, ui.Options{
 		Context: ctx, Shutdown: shutdown, Debug: options.debug,
+		Trusted: application.Trusted,
+		TrustWorkspace: func() error {
+			return application.TrustWorkspace()
+		},
 		Purge: func(context.Context) error {
 			if err := application.Close(); err != nil {
 				return err
@@ -215,8 +223,12 @@ func applyEnvironmentOverrides(options *cliOptions) {
 func runOneShot(application *app.App, session *agent.Session, options cliOptions) error {
 	// One-shot runs never wait on an invisible confirmation. Without --approve,
 	// reads may proceed but every mutating tool is reported as a dry run.
+	// Untrusted workspaces keep the safe default approval mode: the session is
+	// read-only there anyway.
 	session.NeedsName = false
-	session.ApprovalMode = "superman"
+	if application.Trusted {
+		session.ApprovalMode = "superman"
+	}
 	session.DryRun = !options.approve
 	if options.plan {
 		if err := application.Agent.SetPlanMode(context.Background(), session, true); err != nil {
