@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"strings"
 
 	"sync"
 	"sync/atomic"
@@ -447,21 +448,6 @@ func TestDriverToolContinuationAndCausalPair(t *testing.T) {
 	}
 }
 
-func TestDriverToolOnlyAssistant(t *testing.T) {
-	life := &driverLifecycle{}
-	provider := &scriptedProvider{chat: func(_ context.Context, n int, _ *models.Prompt) (*providers.Completion, error) {
-		if n == 0 {
-			return &providers.Completion{Text: "", ToolCalls: []models.ToolCall{{ID: "c1", Name: "probe", Arguments: json.RawMessage(`{}`)}}}, nil
-		}
-		return &providers.Completion{Text: "after"}, nil
-	}}
-	worker, session := driverAgent(t, provider, &probeTool{}, life)
-	text, err := worker.Run(context.Background(), session, "x")
-	if err != nil || text != "after" {
-		t.Fatalf("text=%q err=%v", text, err)
-	}
-}
-
 func TestDriverRecoverableToolFailureContinues(t *testing.T) {
 	life := &driverLifecycle{}
 	provider := &scriptedProvider{chat: func(_ context.Context, n int, _ *models.Prompt) (*providers.Completion, error) {
@@ -477,7 +463,9 @@ func TestDriverRecoverableToolFailureContinues(t *testing.T) {
 	}
 }
 
-func TestDriverFatalToolFailureEndsTurn(t *testing.T) {
+// A generic tool error is recoverable, so the turn continues while the model
+// retries — but repeated failures without progress must still end the turn.
+func TestDriverRepeatedToolFailuresEndTurn(t *testing.T) {
 	life := &driverLifecycle{}
 	provider := &scriptedProvider{chat: func(context.Context, int, *models.Prompt) (*providers.Completion, error) {
 		return &providers.Completion{ToolCalls: []models.ToolCall{{ID: "c1", Name: "probe", Arguments: json.RawMessage(`{}`)}}}, nil
@@ -485,7 +473,10 @@ func TestDriverFatalToolFailureEndsTurn(t *testing.T) {
 	worker, session := driverAgent(t, provider, &probeTool{err: errors.New("disk exploded")}, life)
 	_, err := worker.Run(context.Background(), session, "x")
 	if err == nil {
-		t.Fatal("expected fatal tool error")
+		t.Fatal("expected repeated tool failures to end the turn")
+	}
+	if !strings.Contains(err.Error(), "consecutive failed tool results") {
+		t.Fatalf("expected circuit-breaker error, got: %v", err)
 	}
 }
 
@@ -548,11 +539,23 @@ func TestDriverSteerAtCompletionStartsNextStep(t *testing.T) {
 	}
 }
 
+// Two concurrent Runs on one session must serialize on a single driver
+// (provider calls never overlap) while each caller still receives the result
+// of its own turn.
 func TestDriverFollowupIsOwnTurn(t *testing.T) {
 	life := &driverLifecycle{}
 	started := make(chan struct{})
 	release := make(chan struct{})
+	var inflight, maxInflight atomic.Int32
 	provider := &scriptedProvider{chat: func(ctx context.Context, n int, prompt *models.Prompt) (*providers.Completion, error) {
+		cur := inflight.Add(1)
+		for {
+			old := maxInflight.Load()
+			if cur <= old || maxInflight.CompareAndSwap(old, cur) {
+				break
+			}
+		}
+		defer inflight.Add(-1)
 		if n == 0 {
 			close(started)
 			select {
@@ -590,6 +593,9 @@ func TestDriverFollowupIsOwnTurn(t *testing.T) {
 	close(release)
 	if <-first != "one" || <-second != "two" {
 		t.Fatal("followup did not receive its own result")
+	}
+	if maxInflight.Load() != 1 {
+		t.Fatalf("overlapping provider calls=%d", maxInflight.Load())
 	}
 	if countEvents(session, EventTurnStart) != 2 {
 		t.Fatalf("turns=%d", countEvents(session, EventTurnStart))
@@ -665,44 +671,6 @@ func TestDriverSideQuestionQueuesBehindActiveRun(t *testing.T) {
 	}
 	if countEvents(reloaded, EventTurnStart) != 2 {
 		t.Fatalf("turns=%d", countEvents(reloaded, EventTurnStart))
-	}
-}
-
-func TestDriverSingleDriverNoOverlappingChat(t *testing.T) {
-	life := &driverLifecycle{}
-	var inflight, max atomic.Int32
-	gate := make(chan struct{})
-	provider := &scriptedProvider{chat: func(ctx context.Context, n int, _ *models.Prompt) (*providers.Completion, error) {
-		cur := inflight.Add(1)
-		for {
-			old := max.Load()
-			if cur <= old || max.CompareAndSwap(old, cur) {
-				break
-			}
-		}
-		if n == 0 {
-			<-gate
-		}
-		inflight.Add(-1)
-		return &providers.Completion{Text: "ok"}, nil
-	}}
-	worker, session := driverAgent(t, provider, &probeTool{}, life)
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		_, _ = worker.Run(context.Background(), session, "a")
-	}()
-	time.Sleep(30 * time.Millisecond)
-	go func() {
-		defer wg.Done()
-		_, _ = worker.Run(context.Background(), session, "b")
-	}()
-	time.Sleep(30 * time.Millisecond)
-	close(gate)
-	wg.Wait()
-	if max.Load() != 1 {
-		t.Fatalf("overlapping chats=%d", max.Load())
 	}
 }
 

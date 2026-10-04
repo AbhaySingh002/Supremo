@@ -52,10 +52,12 @@ func supremoMarkdownStyle() ansi.StyleConfig {
 	style := glamourstyles.DarkStyleConfig
 
 	text := "#E2E8F0"
-	muted := "#64748B"
-	h1Color := "#E8B84A"
-	h2Color := "#38BDF8"
-	h3Color := "#F8FAFC"
+	h1Color := "#E8B84A" // Warm Gold / Amber (Supremo Accent)
+	h2Color := "#38BDF8" // Vibrant Sky Blue / Cyan (Crisp Major Section)
+	h3Color := "#A99BE0" // Soft Lavender / Violet (Supremo Plan & Orchestration)
+	h4Color := "#70C991" // Soft Mint / Emerald (Supremo Success & Ready)
+	h5Color := "#E2E8F0" // Crisp Body Foreground (Subtle Heading)
+	h6Color := "#94A3B8" // Slate Muted (Low-emphasis Heading)
 	codeColor := "#E29A61"
 	codeBg := "#171C24"
 	hrColor := "#334155"
@@ -66,41 +68,53 @@ func supremoMarkdownStyle() ansi.StyleConfig {
 
 	bold := true
 	italic := true
+	notBold := false
 	margin := uint(0)
 
 	style.Document.Margin = &margin
 	style.Document.Color = &text
 	style.Paragraph.Color = &text
 
-	// Headings
+	// Headings: clean left-aligned typography without artificial pseudo-borders or pipes
 	style.Heading.Bold = &bold
 	style.Heading.Color = &text
 
 	style.H1.Color = &h1Color
 	style.H1.Bold = &bold
-	style.H1.Prefix = "▌ "
+	style.H1.Prefix = ""
 	style.H1.Suffix = ""
 	style.H1.BackgroundColor = nil
 
 	style.H2.Color = &h2Color
 	style.H2.Bold = &bold
-	style.H2.Prefix = "▌ "
+	style.H2.Prefix = ""
 	style.H2.Suffix = ""
+	style.H2.BackgroundColor = nil
 
 	style.H3.Color = &h3Color
 	style.H3.Bold = &bold
-	style.H3.Prefix = "▎ "
+	style.H3.Prefix = ""
 	style.H3.Suffix = ""
+	style.H3.BackgroundColor = nil
 
-	style.H4.Color = &text
+	style.H4.Color = &h4Color
 	style.H4.Bold = &bold
-	style.H4.Prefix = "· "
+	style.H4.Prefix = ""
+	style.H4.Suffix = ""
+	style.H4.BackgroundColor = nil
 
-	style.H5.Color = &muted
-	style.H5.Prefix = "· "
+	style.H5.Color = &h5Color
+	style.H5.Bold = &bold
+	style.H5.Prefix = ""
+	style.H5.Suffix = ""
+	style.H5.BackgroundColor = nil
 
-	style.H6.Color = &muted
-	style.H6.Prefix = "· "
+	style.H6.Color = &h6Color
+	style.H6.Bold = &notBold
+	style.H6.Italic = &italic
+	style.H6.Prefix = ""
+	style.H6.Suffix = ""
+	style.H6.BackgroundColor = nil
 
 	// Inline code: warm orange text with visible surface pill and padding
 	style.Code.Color = &codeColor

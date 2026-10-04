@@ -1499,9 +1499,22 @@ func (m *Model) foldStreamingIntoActivity() bool {
 
 func firstLine(text string) string {
 	if i := strings.IndexByte(text, '\n'); i >= 0 {
-		return strings.TrimSpace(text[:i])
+		text = text[:i]
 	}
-	return strings.TrimSpace(text)
+	text = strings.TrimSpace(text)
+	for _, tag := range []string{"status", "thought", "thinking"} {
+		prefix := "<" + tag + ">"
+		suffix := "</" + tag + ">"
+		lower := strings.ToLower(text)
+		if strings.HasPrefix(lower, prefix) {
+			text = strings.TrimSpace(text[len(prefix):])
+			lower = strings.ToLower(text)
+		}
+		if strings.HasSuffix(lower, suffix) {
+			text = strings.TrimSpace(text[:len(text)-len(suffix)])
+		}
+	}
+	return text
 }
 
 func (m *Model) updateStreaming(content string) {

@@ -92,6 +92,9 @@ type Agent struct {
 	requestHeaderSeen   bool
 	requestHeaderDigest string
 	maxParallelTools    int
+	// consecutiveToolFailures counts failed tool results in the current turn,
+	// reset on any success; it bounds recovery loops in runTurn.
+	consecutiveToolFailures int
 }
 
 func (a *Agent) providerContextLimit() int {
@@ -638,6 +641,11 @@ func (a *Agent) commitOne(ctx context.Context, session *Session, taskID string, 
 	controlErr := a.applyToolControl(ctx, session, call, &execRes)
 	summary.Results = append(summary.Results, execRes)
 	summary.Observations = append(summary.Observations, execRes.Observation)
+	if execRes.Success && execRes.Outcome == tools.ToolOutcomeSuccess {
+		a.consecutiveToolFailures = 0
+	} else {
+		a.consecutiveToolFailures++
+	}
 	if execRes.Reused {
 		summary.ReusedCount++
 	}

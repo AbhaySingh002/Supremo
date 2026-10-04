@@ -360,6 +360,38 @@ func TestSideAnswerCompileHasNoTools(t *testing.T) {
 	if len(prompt.ActiveTools) != 0 || len(prompt.ToolDefinitions) != 0 {
 		t.Fatalf("side answer tools = %#v", prompt.ActiveTools)
 	}
+	if strings.Contains(prompt.System, "Available tools:") {
+		t.Fatal("side answer prompt must not carry a tool inventory")
+	}
+}
+
+func TestCompileRendersRegistryDrivenToolInventory(t *testing.T) {
+	ctx, store := context.Background(), openStore(t)
+	if _, err := store.SaveSession(ctx, state.SessionInput{ID: "chat", Name: "Chat"}); err != nil {
+		t.Fatal(err)
+	}
+	modes := []tools.ToolMode{tools.ToolModeNormal}
+	catalog := tools.ToolCatalog{Tools: []tools.ToolDescriptor{
+		{Name: "read_file", Description: "Read a file from the workspace. Supports line ranges.", Family: "filesystem", InputSchema: []byte(`{"type":"object"}`), Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNone, SupportedModes: modes, SchemaTokens: 4},
+		{Name: "web_search", Description: strings.Repeat("purposeful ", 30), Family: "web", InputSchema: []byte(`{"type":"object"}`), Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNetwork, SupportedModes: modes, SchemaTokens: 4},
+		{Name: "exit_plan_mode", Description: "Submit the plan.", Family: "planning", Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNone, SupportedModes: []tools.ToolMode{tools.ToolModePlanning}, SchemaTokens: 4},
+	}}
+	prompt, err := New(store).Compile(ctx, Request{SessionID: "chat", Objective: "inspect", Control: "control", ContextLimit: 4096, ToolCatalog: catalog, ToolMode: tools.ToolModeNormal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(prompt.System, "Available tools:") || !strings.Contains(prompt.System, "- read_file: Read a file from the workspace.") {
+		t.Fatalf("inventory missing header or read_file line:\n%s", prompt.System)
+	}
+	if strings.Contains(prompt.System, "Supports line ranges") {
+		t.Fatal("inventory leaks beyond the first sentence")
+	}
+	if strings.Count(prompt.System, "purposeful") >= 20 {
+		t.Fatal("inventory line is not capped for long descriptions")
+	}
+	if strings.Contains(prompt.System, "- exit_plan_mode:") {
+		t.Fatal("inventory listed a tool the route rejects")
+	}
 }
 
 func TestPlanResearchCompilerExposesAllEligibleInspectionTools(t *testing.T) {
@@ -372,8 +404,8 @@ func TestPlanResearchCompilerExposesAllEligibleInspectionTools(t *testing.T) {
 	}
 	catalog := tools.ToolCatalog{Tools: []tools.ToolDescriptor{
 		read("glob"), read("grep"), read("read_file"),
-		{Name: "web_fetch", Family: "web", CapabilityTags: []string{"web.search"}, InputSchema: []byte(`{"type":"object"}`), Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNetwork, SupportedModes: []tools.ToolMode{tools.ToolModePlanning}, SchemaTokens: 4},
-		{Name: "web_search", Family: "web", CapabilityTags: []string{"web.search"}, InputSchema: []byte(`{"type":"object"}`), Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNetwork, SupportedModes: []tools.ToolMode{tools.ToolModePlanning}, SchemaTokens: 4},
+		{Name: "web_fetch", Family: "web", CapabilityTags: []string{"web.search"}, InputSchema: []byte(`{"type":"object"}`), Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNetwork, PlanResearchSafe: true, SupportedModes: []tools.ToolMode{tools.ToolModePlanning}, SchemaTokens: 4},
+		{Name: "web_search", Family: "web", CapabilityTags: []string{"web.search"}, InputSchema: []byte(`{"type":"object"}`), Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNetwork, PlanResearchSafe: true, SupportedModes: []tools.ToolMode{tools.ToolModePlanning}, SchemaTokens: 4},
 	}}
 	prompt, err := New(store).Compile(ctx, Request{SessionID: "chat", Objective: "map symbols", Control: "control", ContextLimit: 4096, ToolCatalog: catalog, ToolMode: tools.ToolModePlanning, ToolReadOnly: true, ToolResearchOnly: true})
 	if err != nil {

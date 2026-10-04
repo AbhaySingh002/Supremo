@@ -23,6 +23,13 @@ func ExtractAssistantTurnProgress(text string) *models.TurnProgress {
 		if strings.HasPrefix(lower, "progress:") {
 			prog = strings.TrimSpace(clean[len("progress:"):])
 		}
+		if strings.HasPrefix(lower, "<status>") {
+			statusText := clean[len("<status>"):]
+			if idx := strings.Index(strings.ToLower(statusText), "</status>"); idx >= 0 {
+				statusText = statusText[:idx]
+			}
+			prog = strings.TrimSpace(statusText)
+		}
 		if strings.HasPrefix(lower, "next goal:") {
 			goal = strings.TrimSpace(clean[len("next goal:"):])
 		}

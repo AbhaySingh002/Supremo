@@ -483,7 +483,16 @@ func (c *Compiler) candidates(ctx context.Context, request Request, working *Wor
 	}
 	route := request.ToolCatalog.Route(tools.ToolRouteProfile{Mode: request.ToolMode, ReadOnly: request.ToolReadOnly, ResearchOnly: request.ToolResearchOnly, ApprovalMode: request.ToolApprovalMode, DryRun: request.ToolDryRun})
 	if request.ToolMode != tools.ToolModeSide && len(route.Candidates) > 0 {
-		add(Candidate{ID: "tool-availability", Kind: "tool_availability", Layer: LayerTools, Content: "The listed native tool schemas are callable in this step. Use a tool directly whenever inspection or an action is required.", Authority: state.AuthorityRuntime, Freshness: FreshCurrent, Pinned: true})
+		// Registry-driven self-awareness: one line per eligible tool so the
+		// model can answer capability questions and pick tools without the
+		// schemas leaking into prose. Parameter details stay in the payload.
+		var inventory strings.Builder
+		inventory.WriteString("The listed native tool schemas are callable in this step. Use a tool directly whenever inspection or an action is required.\nAvailable tools:")
+		for _, routed := range route.Candidates {
+			inventory.WriteString("\n- ")
+			inventory.WriteString(routed.Tool.SummaryLine())
+		}
+		add(Candidate{ID: "tool-availability", Kind: "tool_availability", Layer: LayerTools, Content: inventory.String(), Authority: state.AuthorityRuntime, Freshness: FreshCurrent, Pinned: true})
 	}
 	for _, routed := range route.Candidates {
 		add(Candidate{ID: "tool-schema:" + routed.Tool.Name, Kind: "tool_schema", Layer: LayerTools, Content: tools.RenderToolSchemaWithPolicy(routed.Tool, routed.Policy), Authority: state.AuthorityRuntime, Freshness: FreshCurrent, Signals: map[string]float64{"tool_route": 1}})

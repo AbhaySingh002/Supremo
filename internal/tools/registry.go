@@ -52,6 +52,10 @@ type ToolMetadata struct {
 	RequiresApproval       bool
 	BatmanManifest         bool
 	ParallelSafe           bool
+	// PlanResearchSafe declares that a read-only network tool gathers
+	// information (web research) rather than dispatching work, making it
+	// eligible during Plan Mode research.
+	PlanResearchSafe bool
 }
 
 // ToolDescriptor is the validated, prompt-safe view of one registered tool.
@@ -71,6 +75,7 @@ type ToolDescriptor struct {
 	RequiresApproval       bool            `json:"requires_approval,omitempty"`
 	BatmanManifest         bool            `json:"batman_manifest,omitempty"`
 	ParallelSafe           bool            `json:"parallel_safe,omitempty"`
+	PlanResearchSafe       bool            `json:"plan_research_safe,omitempty"`
 	SchemaTokens           int             `json:"schema_tokens"`
 }
 
@@ -93,13 +98,40 @@ func (c ToolCatalog) Descriptor(name string) (ToolDescriptor, bool) {
 }
 
 // PlanningSafe is the hard execution boundary for repository blueprinting and research.
-// Read-only tools without side effects and read-only web research tools (web_search, web_fetch)
-// are planning safe because they gather information without modifying the workspace or system state.
+// Read-only tools without side effects are planning safe. Read-only network
+// tools join them only when their registration declares PlanResearchSafe:
+// fetching documentation mutates nothing, but dispatching work over the
+// network (e.g. subagent messaging) is not research.
 func (t ToolDescriptor) PlanningSafe() bool {
 	if t.Access != ToolAccessRead {
 		return false
 	}
-	return t.SideEffect == ToolSideEffectNone || t.Family == "web"
+	if t.SideEffect == ToolSideEffectNone {
+		return true
+	}
+	return t.PlanResearchSafe && t.SideEffect == ToolSideEffectNetwork
+}
+
+// summaryLineMax caps one tool inventory line so a full catalog stays
+// token-cheap in the system prompt.
+const summaryLineMax = 140
+
+// SummaryLine renders "name: one-line purpose" for prompt tool inventories
+// and UI listings. Long descriptions collapse to their first sentence,
+// word-capped at summaryLineMax.
+func (t ToolDescriptor) SummaryLine() string {
+	description := strings.Join(strings.Fields(t.Description), " ")
+	if end := strings.Index(description, ". "); end >= 0 && end < summaryLineMax {
+		description = description[:end+1]
+	} else if len(description) > summaryLineMax {
+		if cut := strings.LastIndex(description[:summaryLineMax], " "); cut > 0 {
+			description = description[:cut]
+		} else {
+			description = description[:summaryLineMax]
+		}
+		description += "…"
+	}
+	return t.Name + ": " + description
 }
 
 // ReadOnlySafe reports whether a tool is safe in a strictly local read-only execution context.
@@ -281,7 +313,7 @@ func descriptorFor(tool Tool, meta ToolMetadata) (ToolDescriptor, error) {
 	return ToolDescriptor{Name: tool.Name(), Description: tool.Description(), Family: meta.Family, CapabilityTags: append([]string(nil), meta.CapabilityTags...), InputSchema: input,
 		Access: meta.Access, SideEffect: meta.SideEffect, SupportedModes: append([]ToolMode(nil), meta.SupportedModes...),
 		Inspection: meta.Inspection, PersistCallObservation: meta.PersistCallObservation, RequiresApproval: meta.RequiresApproval, BatmanManifest: meta.BatmanManifest,
-		ParallelSafe: meta.ParallelSafe,
+		ParallelSafe: meta.ParallelSafe, PlanResearchSafe: meta.PlanResearchSafe,
 		SchemaTokens: estimateSchemaTokens(input)}, nil
 }
 
@@ -306,6 +338,9 @@ func mergeMetadata(base, override ToolMetadata) ToolMetadata {
 	}
 	if override.ParallelSafe {
 		base.ParallelSafe = true
+	}
+	if override.PlanResearchSafe {
+		base.PlanResearchSafe = true
 	}
 	if override.Family != "" {
 		base.Inspection = override.Inspection
@@ -336,10 +371,6 @@ func defaultToolMetadata(tool Tool) ToolMetadata {
 	}
 	if capabilities&CapabilityUseNetwork != 0 {
 		meta.SideEffect = ToolSideEffectNetwork
-	}
-	if tool.Name() == "web_fetch" || tool.Name() == "web_search" {
-		meta.Family = "web"
-		meta.CapabilityTags = []string{"web"}
 	}
 	meta.Inspection = capabilities.InspectionOnly()
 	meta.PersistCallObservation = meta.Inspection

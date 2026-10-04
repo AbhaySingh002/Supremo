@@ -41,32 +41,6 @@ func TestReplaceInFileFreshHash(t *testing.T) {
 		t.Fatalf("file not updated: %q", got)
 	}
 }
-
-func TestReplaceInFileStaleHash(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "a.go")
-	if err := os.WriteFile(path, []byte("hello"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	ctx := replaceCtx(t, root, "sess-replace-stale")
-	if res, err := (&ReadFile{}).Execute(ctx, map[string]any{"path": "a.go"}); err != nil || !res.Success {
-		t.Fatalf("read: %#v %v", res, err)
-	}
-	if err := os.WriteFile(path, []byte("hello-external"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	result, err := (&ReplaceInFile{}).Execute(ctx, map[string]any{
-		"path": "a.go", "old_string": "hello", "new_string": "bye",
-	})
-	if err != nil || result.Success || result.Error == nil || result.Error.Class != "conflict" {
-		t.Fatalf("stale: %#v %v", result, err)
-	}
-	got, _ := os.ReadFile(path)
-	if string(got) != "hello-external" {
-		t.Fatalf("mutated on conflict: %q", got)
-	}
-}
-
 func TestReplaceInFileZeroAndManyMatches(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("aa aa"), 0600); err != nil {

@@ -17,7 +17,7 @@ type TodoWrite struct {
 func (*TodoWrite) Name() string { return "todo_write" }
 
 func (*TodoWrite) Description() string {
-	return "Replaces the current TODO checklist with an authoritative new list. Send the ENTIRE task list every time; there are no partial updates."
+	return "Replaces the TODO checklist with an updated list. Send the entire list each time; keep at most one item in_progress."
 }
 
 func (*TodoWrite) Schema() any {

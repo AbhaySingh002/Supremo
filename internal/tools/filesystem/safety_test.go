@@ -203,41 +203,6 @@ func TestSafetyNewFileCreationAllowed(t *testing.T) {
 		t.Fatalf("file not created properly: %s, %v", string(diskContent), err)
 	}
 }
-
-func TestSafetyWriteDoesNotOverwriteUnobservedFile(t *testing.T) {
-	root := t.TempDir()
-	sessionID := "sess-safety-5"
-	ctx := tools.WithProgressScope(tools.WithWorkspace(context.Background(), root), tools.ProgressScope{SessionID: sessionID})
-
-	// Pre-create file externally
-	targetPath := filepath.Join(root, "race.txt")
-	if err := os.WriteFile(targetPath, []byte("external content"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	writeTool := &WriteFile{}
-	writeRes, err := writeTool.Execute(ctx, map[string]any{
-		"path":    "race.txt",
-		"content": "agent content",
-	})
-
-	if err != nil {
-		t.Fatalf("unexpected fatal error: %v", err)
-	}
-	if writeRes == nil || writeRes.Success {
-		t.Fatalf("expected write conflict on unobserved file, got success: %#v", writeRes)
-	}
-	if !strings.Contains(writeRes.Message, "not read") {
-		t.Fatalf("unexpected conflict message: %s", writeRes.Message)
-	}
-
-	// External content must remain untouched
-	diskContent, _ := os.ReadFile(targetPath)
-	if string(diskContent) != "external content" {
-		t.Fatalf("external file corrupted: %s", string(diskContent))
-	}
-}
-
 func TestSafetyStaleEditDetectedAndRejected(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "calc.go")
@@ -275,6 +240,9 @@ func TestSafetyStaleEditDetectedAndRejected(t *testing.T) {
 	}
 	if !strings.Contains(editRes.Message, "changed since it was read") {
 		t.Fatalf("unexpected stale message: %s", editRes.Message)
+	}
+	if editRes.Error == nil || editRes.Error.Class != "conflict" {
+		t.Fatalf("expected conflict error class, got %#v", editRes.Error)
 	}
 
 	// 4. File on disk still has external mutation

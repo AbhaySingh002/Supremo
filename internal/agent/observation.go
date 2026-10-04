@@ -19,6 +19,17 @@ type Observation struct {
 	Result     *tools.ToolResult `json:"-"`
 }
 
+type compactToolPayload struct {
+	Tool       string           `json:"tool"`
+	Success    bool             `json:"success"`
+	Status     tools.ToolStatus `json:"status,omitempty"`
+	ArtifactID string           `json:"artifact_id,omitempty"`
+	Message    string           `json:"message,omitempty"`
+	Data       any              `json:"data,omitempty"`
+	Preview    string           `json:"preview,omitempty"`
+	Error      string           `json:"error,omitempty"`
+}
+
 // NewObservation converts a ToolResult or an execution error into a standard Observation.
 func NewObservation(toolName string, result *tools.ToolResult, err error) Observation {
 	if err != nil {
@@ -27,11 +38,27 @@ func NewObservation(toolName string, result *tools.ToolResult, err error) Observ
 	if result == nil {
 		return buildObservation(toolName, tools.ToolStatusFailed, false, "no execution result returned from tool", "", nil)
 	}
-	payload := struct {
-		Tool   string            `json:"tool"`
-		Result *tools.ToolResult `json:"result"`
-	}{Tool: toolName, Result: result}
-	out, marshalErr := json.MarshalIndent(payload, "", "  ")
+	payload := compactToolPayload{
+		Tool:       toolName,
+		Success:    result.Success,
+		Status:     result.Status,
+		ArtifactID: result.ArtifactID,
+		Message:    result.Message,
+	}
+	if result.Error != nil && result.Error.Message != "" {
+		payload.Error = result.Error.Message
+	}
+	if result.Data != nil {
+		payload.Data = result.Data
+	} else if result.Preview != "" {
+		var parsed any
+		if json.Unmarshal([]byte(result.Preview), &parsed) == nil {
+			payload.Data = parsed
+		} else {
+			payload.Preview = result.Preview
+		}
+	}
+	out, marshalErr := json.Marshal(payload)
 	if marshalErr != nil {
 		return buildObservation(toolName, result.Status, result.Success, result.Message, result.ArtifactID, nil)
 	}
@@ -39,25 +66,18 @@ func NewObservation(toolName string, result *tools.ToolResult, err error) Observ
 }
 
 func buildObservation(toolName string, status tools.ToolStatus, success bool, message string, artifactID string, err error) Observation {
-	payload := struct {
-		Tool       string           `json:"tool"`
-		Success    bool             `json:"success"`
-		Status     tools.ToolStatus `json:"status"`
-		Message    string           `json:"message"`
-		Error      string           `json:"error,omitempty"`
-		ArtifactID string           `json:"artifact_id,omitempty"`
-	}{
+	payload := compactToolPayload{
 		Tool:       toolName,
 		Success:    success,
 		Status:     status,
-		Message:    message,
 		ArtifactID: artifactID,
+		Message:    message,
 	}
 	if err != nil {
 		payload.Error = err.Error()
 	}
 
-	out, marshalErr := json.MarshalIndent(payload, "", "  ")
+	out, marshalErr := json.Marshal(payload)
 	if marshalErr != nil {
 		// Fallback to plain text if JSON marshal fails
 		return Observation{

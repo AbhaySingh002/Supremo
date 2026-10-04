@@ -181,87 +181,81 @@ func TestFooterViewFocusFeedAndSelector(t *testing.T) {
 	}
 }
 
-func TestModelSelectorDismissalRestoresLayoutAndHeight(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	model := newTestModel(api.Session{ID: "model-dismiss-test"}, ctx, cancel)
-	model.width, model.height = 80, 24
-	model.layout()
-
-	initialFeedHeight := model.feed.Height()
-
-	model.modelCatalog = []api.Provider{{
-		ID: "openai", Name: "OpenAI", Configured: true,
-		Models: []api.Model{{ID: "gpt-4", Name: "GPT-4"}},
-	}}
-	if !model.openModelSelector() {
-		t.Fatal("expected openModelSelector to succeed")
+// Opening either modal selector must grow the feed, and dismissing it with Esc
+// must restore the surface, the feed height, and the terminal height bound.
+func TestModalSelectorDismissalRestoresLayoutAndHeight(t *testing.T) {
+	tests := []struct {
+		name    string
+		prepare func(m *Model)
+		open    func(m *Model) (surfaceKind, bool)
+	}{
+		{
+			name: "model selector",
+			prepare: func(m *Model) {
+				m.width, m.height = 80, 24
+				m.layout()
+				m.modelCatalog = []api.Provider{{
+					ID: "openai", Name: "OpenAI", Configured: true,
+					Models: []api.Model{{ID: "gpt-4", Name: "GPT-4"}},
+				}}
+			},
+			open: func(m *Model) (surfaceKind, bool) {
+				if !m.openModelSelector() {
+					return surfaceNone, false
+				}
+				return surfaceModel, true
+			},
+		},
+		{
+			name: "provider selector",
+			prepare: func(m *Model) {
+				m.width, m.height = 80, 24
+				m.providers = []api.Provider{{ID: "openai", Name: "OpenAI", Configured: true}}
+				m.layout()
+			},
+			open: func(m *Model) (surfaceKind, bool) {
+				m.openProviderSelector()
+				return surfaceProvider, true
+			},
+		},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			model := newTestModel(api.Session{ID: "modal-dismiss-" + tt.name}, ctx, cancel)
+			tt.prepare(&model)
 
-	if model.surface != surfaceModel {
-		t.Fatalf("expected surfaceModel, got %v", model.surface)
-	}
-	if model.feed.Height() <= initialFeedHeight {
-		t.Fatalf("expected modal feed height > %d, got %d", initialFeedHeight, model.feed.Height())
-	}
+			initialFeedHeight := model.feed.Height()
 
-	// Dismiss with Esc
-	updated, cmd := model.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
-	model = updated.(Model)
-	if cmd != nil {
-		updated, _ = model.Update(cmd())
-		model = updated.(Model)
-	}
+			wantSurface, opened := tt.open(&model)
+			if !opened || model.surface != wantSurface {
+				t.Fatalf("expected selector surface %v, got %v", wantSurface, model.surface)
+			}
+			if model.feed.Height() <= initialFeedHeight {
+				t.Fatalf("expected modal feed height > %d, got %d", initialFeedHeight, model.feed.Height())
+			}
 
-	if model.surface != surfaceNone {
-		t.Fatalf("expected surfaceNone after Esc, got %v", model.surface)
-	}
-	if model.feed.Height() != initialFeedHeight {
-		t.Fatalf("expected restored feed height %d, got %d", initialFeedHeight, model.feed.Height())
-	}
+			// Dismiss with Esc
+			updated, cmd := model.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+			model = updated.(Model)
+			if cmd != nil {
+				updated, _ = model.Update(cmd())
+				model = updated.(Model)
+			}
 
-	rendered := model.View().Content
-	if height := lipgloss.Height(rendered); height > model.height {
-		t.Fatalf("expected rendered height <= %d, got %d", model.height, height)
-	}
-}
+			if model.surface != surfaceNone {
+				t.Fatalf("expected surfaceNone after Esc, got %v", model.surface)
+			}
+			if model.feed.Height() != initialFeedHeight {
+				t.Fatalf("expected restored feed height %d, got %d", initialFeedHeight, model.feed.Height())
+			}
 
-func TestProviderSelectorDismissalRestoresLayoutAndHeight(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	model := newTestModel(api.Session{ID: "provider-dismiss-test"}, ctx, cancel)
-	model.width, model.height = 80, 24
-	model.providers = []api.Provider{{ID: "openai", Name: "OpenAI", Configured: true}}
-	model.layout()
-
-	initialFeedHeight := model.feed.Height()
-
-	model.openProviderSelector()
-	if model.surface != surfaceProvider {
-		t.Fatalf("expected surfaceProvider, got %v", model.surface)
-	}
-	if model.feed.Height() <= initialFeedHeight {
-		t.Fatalf("expected modal feed height > %d, got %d", initialFeedHeight, model.feed.Height())
-	}
-
-	// Dismiss with Esc
-	updated, cmd := model.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
-	model = updated.(Model)
-	if cmd != nil {
-		updated, _ = model.Update(cmd())
-		model = updated.(Model)
-	}
-
-	if model.surface != surfaceNone {
-		t.Fatalf("expected surfaceNone after Esc, got %v", model.surface)
-	}
-	if model.feed.Height() != initialFeedHeight {
-		t.Fatalf("expected restored feed height %d, got %d", initialFeedHeight, model.feed.Height())
-	}
-
-	rendered := model.View().Content
-	if height := lipgloss.Height(rendered); height > model.height {
-		t.Fatalf("expected rendered height <= %d, got %d", model.height, height)
+			rendered := model.View().Content
+			if height := lipgloss.Height(rendered); height > model.height {
+				t.Fatalf("expected rendered height <= %d, got %d", model.height, height)
+			}
+		})
 	}
 }
 

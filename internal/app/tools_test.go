@@ -58,13 +58,15 @@ func TestBuiltinToolsetIsMinimalAndPlanSafe(t *testing.T) {
 			t.Fatalf("Plan Mode missing %q: %#v", required, route)
 		}
 	}
-	for _, forbidden := range []string{"write_file", "delete_file", "rename_file", "replace_in_file", "todo_write"} {
+	for _, forbidden := range []string{"write_file", "delete_file", "rename_file", "replace_in_file", "todo_write", "send_message", "interrupt_agent"} {
 		if visible[forbidden] {
 			t.Fatalf("Plan Mode exposed %q", forbidden)
 		}
 	}
 }
 
+// Subagent delegation controls are reentrant (ParallelSafe) while the mutating
+// controls are not; their Plan-Mode visibility is covered by the toolset test.
 func TestSubagentToolMetadataKeepsDelegationSafeAndControlsExclusive(t *testing.T) {
 	registry := tools.NewRegistry()
 	if err := registerSubagentTools(registry, nil); err != nil {
@@ -80,20 +82,5 @@ func TestSubagentToolMetadataKeepsDelegationSafeAndControlsExclusive(t *testing.
 	interrupt, _ := catalog.Descriptor("interrupt_agent")
 	if !delegate.ParallelSafe || !list.ParallelSafe || send.ParallelSafe || interrupt.ParallelSafe {
 		t.Fatalf("subagent scheduling metadata = delegate:%#v list:%#v send:%#v interrupt:%#v", delegate, list, send, interrupt)
-	}
-	route := catalog.Route(tools.ToolRouteProfile{Mode: tools.ToolModePlanning, ReadOnly: true, ResearchOnly: true})
-	visible := map[string]bool{}
-	for _, candidate := range route.Candidates {
-		visible[candidate.Tool.Name] = true
-	}
-	for _, safe := range []string{"subagent", "list_agents", "wait_agent"} {
-		if !visible[safe] {
-			t.Fatalf("Plan Mode missing safe subagent control %q: %#v", safe, route)
-		}
-	}
-	for _, exclusive := range []string{"send_message", "interrupt_agent"} {
-		if visible[exclusive] {
-			t.Fatalf("Plan Mode exposed mutating subagent control %q", exclusive)
-		}
 	}
 }

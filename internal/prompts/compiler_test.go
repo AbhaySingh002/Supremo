@@ -28,3 +28,20 @@ func TestPlanModePolicyContainsCoreRules(t *testing.T) {
 		}
 	}
 }
+
+// Templates are static text: tool existence comes from the registry-driven
+// inventory, and tool guidance lives in each tool's schema description. A
+// hardcoded name here would teach the model about a tool it may not have.
+func TestTemplatesCarryNoToolNames(t *testing.T) {
+	for _, name := range []string{"templates/system.md", "templates/tools.md", "templates/swe.md"} {
+		content, err := templateFiles.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range []string{"execute_command", "ask_user_question", "todo_write", "web_search", "web_fetch", "replace_in_file", "write_file"} {
+			if strings.Contains(string(content), tool) {
+				t.Fatalf("%s hardcodes tool name %q; guidance belongs in the tool description", name, tool)
+			}
+		}
+	}
+}

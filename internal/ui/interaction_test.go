@@ -219,15 +219,8 @@ func TestBlinkingCursorInitializationAndRendering(t *testing.T) {
 	if !strings.Contains(nonEmptyView, "check @file") {
 		t.Fatalf("expected composer text in rendered view, got: %q", nonEmptyView)
 	}
-}
 
-func TestInitRequestsWindowSize(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	model := newTestModel(api.Session{ID: "init-size"}, ctx, cancel)
-	if model.Init() == nil {
-		t.Fatal("expected Init to return commands including window size")
-	}
+	// 4. WindowSizeMsg must set the model dimensions used for layout
 	updated, _ := model.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	model = updated.(Model)
 	if model.width != 120 || model.height != 40 {

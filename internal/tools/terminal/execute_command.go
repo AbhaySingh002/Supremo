@@ -45,7 +45,7 @@ func (t *ExecuteCommand) Name() string {
 func (t *ExecuteCommand) Capabilities() tools.CapabilitySet { return tools.CapabilityExecuteProcess }
 
 func (t *ExecuteCommand) Description() string {
-	return "Approved escape hatch for arbitrary commands; it is not sandboxed. Returns bounded stdout and stderr. You can use 'bash' as the command and '-c' with a chained script to run multiple commands at once (e.g. find + grep)."
+	return "Executes a command; returns bounded stdout and stderr. Use for Git, builds, tests, and discovery. Supports chaining via bash -c."
 }
 
 func (t *ExecuteCommand) Schema() any {

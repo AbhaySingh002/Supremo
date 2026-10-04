@@ -22,7 +22,7 @@ func (t *ReplaceInFile) Name() string { return "replace_in_file" }
 func (t *ReplaceInFile) Capabilities() tools.CapabilitySet { return tools.CapabilityWriteWorkspace }
 
 func (t *ReplaceInFile) Description() string {
-	return "Replaces unique old_string with new_string in a file. The file must be read first. Fails distinctly on 0 matches, multiple matches (unless replace_all), or stale content. Prefer this over write_file for localized edits."
+	return "Replaces unique old_string with new_string in a previously read file. Fails on ambiguous matches or stale content."
 }
 
 func (t *ReplaceInFile) Schema() any {

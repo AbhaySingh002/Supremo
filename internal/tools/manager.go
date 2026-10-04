@@ -238,9 +238,16 @@ func (m *Manager) Execute(
 		Output: toolOutputPreview(result), Diff: change.diff(status == "completed"),
 	})
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			// The run or turn was cancelled; propagate so the run ends as
+			// cancelled instead of surfacing a failed tool observation.
+			return nil, err
+		}
+		// Operational failure: the normalized result already carries the
+		// error for the model; the agent loop continues from it.
+		return result, nil
 	}
-	return result, err
+	return result, nil
 }
 
 func executeTool(ctx context.Context, tool Tool, name string, input any) (result *ToolResult, err error) {

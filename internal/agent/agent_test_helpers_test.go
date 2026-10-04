@@ -1,11 +1,8 @@
 package agent
 
 import (
-	"context"
-
 	"github.com/AbhaySingh002/supremo/internal/capabilities/observation"
 	"github.com/AbhaySingh002/supremo/internal/capabilities/repeat"
-	"github.com/AbhaySingh002/supremo/internal/parser/models"
 	"github.com/AbhaySingh002/supremo/internal/providers"
 	"github.com/AbhaySingh002/supremo/internal/runtime"
 	"github.com/AbhaySingh002/supremo/internal/tools"
@@ -32,12 +29,4 @@ func repeatHooks(cfg repeat.Config) (*runtime.HookSet, *repeat.Guard) {
 	hooks.AddAfterTool(guard)
 	hooks.AddUserInput(guard)
 	return hooks, guard
-}
-
-type mockSequenceProvider struct {
-	stepFunc func(*models.Prompt) (*providers.Completion, error)
-}
-
-func (p *mockSequenceProvider) Chat(_ context.Context, prompt *models.Prompt) (*providers.Completion, error) {
-	return p.stepFunc(prompt)
 }

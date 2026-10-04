@@ -147,6 +147,7 @@ func (a *Agent) runTurn(ctx context.Context, req *TurnRequest) (out TurnResult) 
 	a.phase.Turn++
 	a.phase.Step = 0
 	a.turnCancel = cancel
+	a.consecutiveToolFailures = 0
 	turn := a.phase.Turn
 	a.mu.Unlock()
 	defer cancel()
@@ -405,6 +406,11 @@ func validatePressureResult(result PressureResult, beforeGeneration uint64) erro
 	return nil
 }
 
+// maxConsecutiveToolFailures bounds how many failed tool results may
+// accumulate in a turn without an intervening success before the turn is
+// aborted instead of continuing the recovery loop.
+const maxConsecutiveToolFailures = 5
+
 func (a *Agent) finishTools(ctx context.Context, session *Session, cfg turnConfig, prompt *models.Prompt, parsed *parser.Response) (stepStatus, error) {
 	logging.Info("Executing %d tool call(s)", len(parsed.ToolCalls))
 	toolCtx := promptToolContext(ctx, prompt)
@@ -416,6 +422,12 @@ func (a *Agent) finishTools(ctx context.Context, session *Session, cfg turnConfi
 		TaskID: taskID,
 	}
 	summary := a.executeAll(toolCtx, session, parsed.ToolCalls, opts)
+
+	// Bounded recovery: every failure is already committed as an observation,
+	// so aborting here leaves the model context intact for the run report.
+	if a.consecutiveToolFailures >= maxConsecutiveToolFailures {
+		return stepFatal, fmt.Errorf("turn aborted after %d consecutive failed tool results", a.consecutiveToolFailures)
+	}
 
 	lastAction := ""
 	if len(parsed.ToolCalls) > 0 {

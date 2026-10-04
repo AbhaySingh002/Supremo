@@ -141,6 +141,11 @@ func TestValidateWebFetchURLAllowsOnlyPublicHTTPDestinations(t *testing.T) {
 		{"http://[3fff::1]", false},
 		{"http://[5f00::1]", false},
 		{"http://[4000::1]", false},
+		{"http://[64:ff9b::14cc:f4c0]", true},
+		{"http://[64:ff9b::7f00:1]", false},
+		{"http://[64:ff9b::a00:1]", false},
+		{"http://[64:ff9b::a9fe:a9fe]", false},
+		{"http://[64:ff9b:1::14cc:f4c0]", false},
 	}
 	for _, test := range tests {
 		t.Run(test.url, func(t *testing.T) {
@@ -161,6 +166,9 @@ func TestPublicDialContextValidatesAndPinsDNSResult(t *testing.T) {
 	reservedIPv6 := netip.MustParseAddr("3fff::1")
 	dialFailure := errors.New("dial stopped by test")
 
+	nat64Public := netip.MustParseAddr("64:ff9b::14cc:f4c0")
+	nat64Private := netip.MustParseAddr("64:ff9b::7f00:1")
+
 	t.Run("pins public address", func(t *testing.T) {
 		lookups := 0
 		dialed := ""
@@ -180,7 +188,24 @@ func TestPublicDialContextValidatesAndPinsDNSResult(t *testing.T) {
 		}
 	})
 
-	for _, ips := range [][]netip.Addr{{private}, {public, private}, {reservedIPv6}} {
+	t.Run("pins public NAT64 address", func(t *testing.T) {
+		dialed := ""
+		dialer := publicDialContext(
+			func(context.Context, string, string) ([]netip.Addr, error) {
+				return []netip.Addr{nat64Public}, nil
+			},
+			func(_ context.Context, _ string, address string) (net.Conn, error) {
+				dialed = address
+				return nil, dialFailure
+			},
+		)
+		_, err := dialer(context.Background(), "tcp", "html.duckduckgo.com:443")
+		if !errors.Is(err, dialFailure) || dialed != "[64:ff9b::14cc:f4c0]:443" {
+			t.Fatalf("error=%v dialed=%q", err, dialed)
+		}
+	})
+
+	for _, ips := range [][]netip.Addr{{private}, {public, private}, {reservedIPv6}, {nat64Private}} {
 		t.Run("rejects non-public DNS answer "+ips[len(ips)-1].String(), func(t *testing.T) {
 			dialed := false
 			dialer := publicDialContext(
@@ -242,5 +267,20 @@ func TestWebFetch_InvalidURLRecoveryHint(t *testing.T) {
 	}
 	if !strings.Contains(res.Message, "web_search tool instead") {
 		t.Errorf("expected recovery hint pointing to web_search, got: %s", res.Message)
+	}
+}
+
+func TestPublicDialContextLiveDuckDuckGo(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping live network test in short mode")
+	}
+	client := newWebFetchClient()
+	resp, err := client.Get("https://html.duckduckgo.com/")
+	if err != nil {
+		t.Fatalf("failed to dial html.duckduckgo.com: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == 0 {
+		t.Fatal("expected valid status code")
 	}
 }

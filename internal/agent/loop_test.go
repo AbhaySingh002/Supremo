@@ -140,7 +140,10 @@ func TestToolObservationExposesArtifactBeforeTruncatedPreview(t *testing.T) {
 		ArtifactID: "canonical-artifact",
 		Preview:    strings.Repeat("content", 2_000),
 	}, nil)
-	artifact := strings.Index(observation.Output, `"artifact_id": "canonical-artifact"`)
+	artifact := strings.Index(observation.Output, `"artifact_id":"canonical-artifact"`)
+	if artifact < 0 {
+		artifact = strings.Index(observation.Output, `"artifact_id": "canonical-artifact"`)
+	}
 	preview := strings.Index(observation.Output, `"preview":`)
 	if artifact < 0 || preview < 0 || artifact > preview {
 		t.Fatalf("artifact must precede preview: %s", observation.Output[:min(len(observation.Output), 300)])
