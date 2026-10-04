@@ -42,7 +42,7 @@ func (t *ReadFile) Name() string { return "read_file" }
 func (t *ReadFile) Capabilities() tools.CapabilitySet { return tools.CapabilityReadWorkspace }
 
 func (t *ReadFile) Description() string {
-	return "Reads a file, optionally by 1-based start_line/end_line. Returns numbered lines, full-file hash, total_lines, and truncation. Localize with search tools first; do not reread a fresh observation."
+	return "Reads a file, optionally by 1-based start_line/end_line. Returns numbered lines, hash, and total lines."
 }
 
 func (t *ReadFile) Schema() any {

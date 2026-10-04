@@ -25,7 +25,7 @@ func (t *WriteFile) Name() string {
 func (t *WriteFile) Capabilities() tools.CapabilitySet { return tools.CapabilityWriteWorkspace }
 
 func (t *WriteFile) Description() string {
-	return "Creates a file or overwrites its entire contents. Existing files must be read first; prefer replace_in_file for localized edits."
+	return "Creates a new file or overwrites an existing file entirely. Existing files must be read first."
 }
 
 func (t *WriteFile) Schema() any {

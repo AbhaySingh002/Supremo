@@ -12,7 +12,7 @@ type Start struct{ Manager *agent.SubagentManager }
 
 func (*Start) Name() string { return "subagent" }
 func (*Start) Description() string {
-	return "Delegate a standalone task to an isolated child session. Background execution is the default; use wait_agent, send_message, list_agents, and interrupt_agent with the returned agent_id. Choose local_read for inspection or execution to inherit the parent approval policy."
+	return "Delegates a standalone task to an isolated child session. Scope: local_read for inspection or execution."
 }
 func (*Start) Capabilities() tools.CapabilitySet { return tools.CapabilityUseNetwork }
 func (*Start) Schema() any {

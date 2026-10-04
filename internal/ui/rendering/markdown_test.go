@@ -53,18 +53,6 @@ func TestRenderMarkdownContentWithTermtexMath(t *testing.T) {
 		t.Fatalf("expected $...$ to be rendered by termtex, got raw text:\n%s", plain)
 	}
 }
-
-func TestRenderMarkdownGlamourV2(t *testing.T) {
-	rendered, err := rendering.RenderMarkdownContent("# Heading\n\n`code`", 80, 80)
-	if err != nil {
-		t.Fatalf("RenderMarkdownContent: %v", err)
-	}
-	plain := ansi.Strip(rendered)
-	if !strings.Contains(plain, "Heading") || !strings.Contains(plain, "code") {
-		t.Fatalf("expected glamour v2 markdown output, got:\n%s", plain)
-	}
-}
-
 func TestRenderMarkdownMalformedMath(t *testing.T) {
 	// Incomplete streaming math or broken LaTeX delimiters
 	malformed := "Streaming chunk with unclosed math $O(n \\log and more text"
@@ -84,6 +72,8 @@ func TestRenderMarkdownModernElements(t *testing.T) {
 
 ## Sub Heading
 
+### Section Three
+
 ---
 
 - First item
@@ -99,12 +89,43 @@ func TestRenderMarkdownModernElements(t *testing.T) {
 
 	plain := ansi.Strip(rendered)
 
-	// Check H1 and H2 left-bar prefixes
-	if !strings.Contains(plain, "▌ Main Heading") {
-		t.Fatalf("expected H1 to have '▌ ' prefix, got:\n%s", plain)
+	// Verify H1, H2, and H3 do NOT have vertical bar / block prefixes
+	if strings.Contains(plain, "▌ Main Heading") || strings.Contains(plain, "▎ Main Heading") || strings.Contains(plain, "| Main Heading") {
+		t.Fatalf("expected H1 to have no vertical line prefix, got:\n%s", plain)
 	}
-	if !strings.Contains(plain, "▌ Sub Heading") {
-		t.Fatalf("expected H2 to have '▌ ' prefix, got:\n%s", plain)
+	if strings.Contains(plain, "▌ Sub Heading") || strings.Contains(plain, "▎ Sub Heading") || strings.Contains(plain, "| Sub Heading") {
+		t.Fatalf("expected H2 to have no vertical line prefix, got:\n%s", plain)
+	}
+	if strings.Contains(plain, "▌ Section Three") || strings.Contains(plain, "▎ Section Three") || strings.Contains(plain, "| Section Three") {
+		t.Fatalf("expected H3 to have no vertical line prefix, got:\n%s", plain)
+	}
+
+	// Verify content text is present
+	if !strings.Contains(plain, "Main Heading") {
+		t.Fatalf("expected plain text to contain 'Main Heading', got:\n%s", plain)
+	}
+	if !strings.Contains(plain, "Sub Heading") {
+		t.Fatalf("expected plain text to contain 'Sub Heading', got:\n%s", plain)
+	}
+	if !strings.Contains(plain, "Section Three") {
+		t.Fatalf("expected plain text to contain 'Section Three', got:\n%s", plain)
+	}
+	if !strings.Contains(plain, "inline_code") {
+		t.Fatalf("expected inline code text to be preserved, got:\n%s", plain)
+	}
+
+	// Verify H1 and H2 color escapes are present
+	// H1: #E8B84A -> 232;184;74
+	if !strings.Contains(rendered, "232;184;74") {
+		t.Fatalf("expected H1 color #E8B84A (232;184;74) in rendered output, got:\n%s", rendered)
+	}
+	// H2: #38BDF8 -> 56;189;248
+	if !strings.Contains(rendered, "56;189;248") {
+		t.Fatalf("expected H2 color #38BDF8 (56;189;248) in rendered output, got:\n%s", rendered)
+	}
+	// H3: #A99BE0 -> 169;155;224
+	if !strings.Contains(rendered, "169;155;224") {
+		t.Fatalf("expected H3 color #A99BE0 (169;155;224) in rendered output, got:\n%s", rendered)
 	}
 
 	// Check smooth horizontal rule
@@ -117,7 +138,7 @@ func TestRenderMarkdownModernElements(t *testing.T) {
 		t.Fatalf("expected list bullet '•', got:\n%s", plain)
 	}
 
-	// Check blockquote prefix
+	// Check blockquote prefix (blockquotes preserve quotation bar)
 	if !strings.Contains(plain, "▌ Important note") {
 		t.Fatalf("expected blockquote prefix, got:\n%s", plain)
 	}

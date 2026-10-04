@@ -48,13 +48,37 @@ func TestInspectionReuseRoundTrip(t *testing.T) {
 	}
 }
 
+// A saved observation whose fingerprint matches the call must still not be
+// reused for non-inspection tools: the Inspection gate, not missing data, is
+// what prevents reuse.
 func TestNonInspectionDoesNotReuse(t *testing.T) {
-	cap := New(t.TempDir())
+	t.Setenv("SUPREMO_DATA_DIR", t.TempDir())
+	root := t.TempDir()
+	store, err := state.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = state.CloseWorkspace(root) })
+	artifact, err := store.PutArtifact(context.Background(), state.ArtifactInput{Data: []byte(`{"status":"written"}`), ContentType: "application/json", Origin: "tool:write_file"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := models.ToolCall{Name: "write_file", Arguments: json.RawMessage(`{"path":"out.txt","content":"hi"}`)}
+	fp, cArgs, path, scope := state.ComputeCallFingerprint(call.Name, call.Arguments, root)
+	if _, err := store.SaveObservation(context.Background(), state.Observation{
+		SessionID: "s1", Tool: call.Name, CallFingerprint: fp, CanonicalArgs: cArgs, Path: path, Scope: scope,
+		ArtifactID: artifact.Hash, Summary: "written",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cap := New(root)
 	before, err := cap.BeforeTool(runtime.BeforeToolEvent{
-		Call:       models.ToolCall{Name: "write_file"},
-		Descriptor: tools.ToolDescriptor{Name: "write_file", Inspection: false},
+		Context:    tools.WithWorkspace(context.Background(), root),
+		SessionID:  "s1",
+		Call:       call,
+		Descriptor: tools.ToolDescriptor{Name: call.Name, Inspection: false},
 	})
-	if err != nil || before.Result != nil {
-		t.Fatalf("write tools must not reuse %#v err=%v", before, err)
+	if err != nil || before.Result != nil || before.Reused {
+		t.Fatalf("non-inspection tools must not reuse despite a matching observation: %#v err=%v", before, err)
 	}
 }

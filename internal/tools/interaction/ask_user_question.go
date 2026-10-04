@@ -26,7 +26,7 @@ func NewAskUserQuestion(service *questions.Service) *AskUserQuestion {
 func (*AskUserQuestion) Name() string { return "ask_user_question" }
 
 func (*AskUserQuestion) Description() string {
-	return "Ask the user structured questions to resolve material ambiguity, preferences, or product choices that cannot be discovered by inspecting the repository."
+	return "Ask the user questions to resolve ambiguity, preferences, or choices that cannot be discovered from the repository."
 }
 
 func (*AskUserQuestion) Schema() any {
@@ -35,26 +35,26 @@ func (*AskUserQuestion) Schema() any {
 		"properties": map[string]any{
 			"questions": map[string]any{
 				"type":        "array",
-				"description": "List of structured questions to present to the user.",
+				"description": "List of questions to present to the user.",
 				"items": map[string]any{
 					"type":     "object",
 					"required": []string{"id", "question"},
 					"properties": map[string]any{
 						"id": map[string]any{
 							"type":        "string",
-							"description": "Stable unique identifier for this question",
+							"description": "Unique identifier for this question",
 						},
 						"question": map[string]any{
 							"type":        "string",
-							"description": "The question to ask the user",
+							"description": "Question text",
 						},
 						"header": map[string]any{
 							"type":        "string",
-							"description": "Short category header (e.g. 'Compatibility')",
+							"description": "Short category header",
 						},
 						"detail": map[string]any{
 							"type":        "string",
-							"description": "Detailed explanation of background and tradeoffs",
+							"description": "Background and tradeoffs",
 						},
 						"options": map[string]any{
 							"type":        "array",
@@ -65,11 +65,11 @@ func (*AskUserQuestion) Schema() any {
 								"properties": map[string]any{
 									"label": map[string]any{
 										"type":        "string",
-										"description": "Short label for the choice",
+										"description": "Option label",
 									},
 									"description": map[string]any{
 										"type":        "string",
-										"description": "Description of what choosing this option implies",
+										"description": "Option description",
 									},
 								},
 							},

@@ -138,6 +138,7 @@ func standardCommands() []Command {
 		cmd("/tools", "List tools and approval policies", Tools, exact(0)),
 		cmd("/activity", "Show recent tool activity", Activity, exact(0)),
 		cmd("/doctor", "Check local setup without provider calls", Doctor, exact(0)),
+		alias("/debug", "Check local setup and diagnostics", Doctor, ""),
 		cmd("/exit", "Exit Supremo", Exit, exact(0)),
 		cmd("/auth", "Enter the active provider API key securely", Auth, exact(0)),
 		cmd("/provider", "Choose a provider or add a custom OpenAI-compatible endpoint", Provider, between(1, 2)),

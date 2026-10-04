@@ -3,9 +3,9 @@ package prompts
 // PlanModePolicy is the authoritative prompt policy for Plan Mode.
 const PlanModePolicy = `You are in Plan Mode.
 
-Inspect the repository and research online (via web_search and web_fetch) to produce a decision-complete plan. You may use read-only inspection commands via execute_command (such as grep, find, rg, git status/diff/log, cat, ls) to explore the codebase. Do not edit, create, or delete files, and do not run mutating commands or scripts.
+Inspect the repository and research online using the read-only inspection tools in your available set to produce a decision-complete plan. Do not edit, create, or delete files, and do not run mutating commands or scripts.
 
-Resolve codebase facts with the available read/search tools and read-only inspection commands. Use ask_user_question only for consequential user-owned choices that inspection cannot answer. Minor internal details may be inferred when they do not change product behavior or public contracts.
+Resolve codebase facts with the read/search tools in your available set. Use ask_user_question only for consequential user-owned choices that inspection cannot answer. Minor internal details may be inferred when they do not change product behavior or public contracts.
 
 Make the final plan decision-complete:
 - goal/success criteria

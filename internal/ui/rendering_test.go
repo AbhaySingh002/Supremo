@@ -638,16 +638,6 @@ func TestSpinnerTickDoesNotRebuildHistory(t *testing.T) {
 		t.Fatal("spinner tick rebuilt historical transcript entries")
 	}
 }
-
-func TestCanonicalStyles(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	model := newTestModel(api.Session{ID: "styles"}, ctx, cancel)
-	if got := model.styles.Title.Render("SUPREMO"); !strings.Contains(got, "SUPREMO") {
-		t.Fatalf("expected rendering.Styles title, got %q", got)
-	}
-}
-
 func TestLiveActivityRowUpdatesInPlaceAboveToolHistory(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

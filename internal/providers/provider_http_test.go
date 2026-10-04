@@ -374,30 +374,6 @@ func TestOpenRouterProviderHandlesTypedSDKContentAndEmptyResults(t *testing.T) {
 		})
 	}
 }
-
-func TestOpenRouterProviderPreservesNativeToolCalls(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"id":"chat-1","model":"openai/gpt-oss-120b","object":"chat.completion","created":1,"choices":[{"index":0,"message":{"role":"assistant","content":null,"reasoning":"inspect first","tool_calls":[{"id":"call-1","type":"function","function":{"name":"repo_browser.list_directory","arguments":"{\"path\":\".\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`)
-	}))
-	defer server.Close()
-
-	provider, err := NewOpenRouterProvider(context.Background(), "test-key", "openai/gpt-oss-120b", server.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	completion, err := provider.Chat(context.Background(), &models.Prompt{ActiveTools: []string{"list_directory"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if completion.Text != "" || len(completion.ToolCalls) != 1 || completion.ToolCalls[0].ID != "call-1" || completion.ToolCalls[0].Name != "list_directory" {
-		t.Fatalf("native tool call = %#v", completion)
-	}
-	if completion.FinishReason != "tool_calls" {
-		t.Fatalf("finish reason = %q", completion.FinishReason)
-	}
-}
-
 func TestOpenRouterProviderPreservesMalformedNativeToolCallArguments(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

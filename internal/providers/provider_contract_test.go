@@ -578,7 +578,7 @@ func TestProviderContractMistralToolOnly(t *testing.T) {
 func TestProviderContractOpenRouterToolOnlyNullContent(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"id":"chat-1","model":"vendor/model","object":"chat.completion","created":1,"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_search_1","type":"function","function":{"name":"search_file_name","arguments":"{\"path\":\".\",\"pattern\":\"*\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":4,"completion_tokens":6,"total_tokens":10}}`)
+		fmt.Fprint(w, `{"id":"chat-1","model":"vendor/model","object":"chat.completion","created":1,"choices":[{"index":0,"message":{"role":"assistant","content":null,"reasoning":"inspect first","tool_calls":[{"id":"call_search_1","type":"function","function":{"name":"search_file_name","arguments":"{\"path\":\".\",\"pattern\":\"*\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":4,"completion_tokens":6,"total_tokens":10}}`)
 	}))
 	defer server.Close()
 	provider, err := NewOpenRouterProvider(context.Background(), "test-key", "vendor/model", server.URL)
@@ -587,4 +587,7 @@ func TestProviderContractOpenRouterToolOnlyNullContent(t *testing.T) {
 	}
 	comp, err := provider.Chat(context.Background(), toolOnlyPrompt())
 	assertToolOnlyCompletion(t, comp, err)
+	if comp.FinishReason != "tool_calls" {
+		t.Fatalf("finish reason = %q", comp.FinishReason)
+	}
 }

@@ -107,7 +107,7 @@ func NormalizeToolResult(name string, input any, result *ToolResult, executionEr
 	}
 	if result.Error != nil {
 		switch result.Error.Class {
-		case "canceled", "temporary", "conflict", "recoverable", ErrorClassToolExecution, "tool_failed":
+		case "temporary", "conflict", "recoverable", ErrorClassToolExecution, "tool_failed":
 			result.Retryable = true
 		}
 	}
@@ -117,8 +117,11 @@ func NormalizeToolResult(name string, input any, result *ToolResult, executionEr
 
 func classifyToolError(err error) string {
 	switch {
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, context.Canceled):
 		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		// A tool-scoped timeout is a retryable failure, not a user cancellation.
+		return "temporary"
 	case errors.Is(err, ErrInvalidInput):
 		return ErrorClassToolArgument
 
@@ -146,8 +149,10 @@ func errorClass(err error) string {
 func ClassifyToolOutcome(result *ToolResult, err error) ToolOutcomeClass {
 	if err != nil {
 		switch {
-		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		case errors.Is(err, context.Canceled):
 			return ToolOutcomeCancelled
+		case errors.Is(err, context.DeadlineExceeded):
+			return ToolOutcomeRecoverable
 		case errorClass(err) == ErrorClassPermission:
 			return ToolOutcomePermissionBlocked
 		case errorClass(err) == ErrorClassProvider:

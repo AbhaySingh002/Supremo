@@ -57,10 +57,8 @@ func TestGuardAllowsInspectionAndBlocksMutationInPlanMode(t *testing.T) {
 	// 3. Web research tools (web_search and web_fetch) are allowed in Plan Mode
 	for _, toolName := range []string{"web_search", "web_fetch"} {
 		webDesc := tools.ToolDescriptor{
-			Name:       toolName,
-			Family:     "web",
-			Access:     tools.ToolAccessRead,
-			SideEffect: tools.ToolSideEffectNetwork,
+			Name: toolName, Family: "web",
+			Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNetwork, PlanResearchSafe: true,
 		}
 		dec, err := guard.BeforeTool(runtime.BeforeToolEvent{
 			Context:    ctx,

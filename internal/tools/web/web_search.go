@@ -75,7 +75,7 @@ func (t *WebSearch) Name() string { return "web_search" }
 func (t *WebSearch) Capabilities() tools.CapabilitySet { return tools.CapabilityUseNetwork }
 
 func (t *WebSearch) Description() string {
-	return "Searches the web using DuckDuckGo to discover relevant URLs, titles, and snippets. Use this tool when you need to research topics, find documentation, or discover links without knowing the exact URL. Do NOT use this tool to read full web pages—use web_fetch on the discovered URLs."
+	return "Searches the web using DuckDuckGo to discover relevant URLs, titles, and snippets for research and documentation."
 }
 
 func (t *WebSearch) Schema() any {
@@ -84,7 +84,7 @@ func (t *WebSearch) Schema() any {
 		"properties": map[string]any{
 			"query": map[string]any{
 				"type":        "string",
-				"description": "The search query or keywords to look up on the web (e.g. 'golang context timeout best practices'). Do not pass a single URL here; use web_fetch to read specific URLs.",
+				"description": "The search query or keywords to look up on the web",
 			},
 			"max_results": map[string]any{
 				"type":        "integer",
@@ -139,7 +139,7 @@ func (t *WebSearch) Execute(ctx context.Context, input any) (*tools.ToolResult, 
 		if errors.Is(reqCtx.Err(), context.Canceled) || errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
 			return nil, reqCtx.Err()
 		}
-		return nil, fmt.Errorf("search %q: %w", query, err)
+		return tools.BuildToolResult(false, fmt.Sprintf("Web search failed: %v", err), nil), nil
 	}
 	defer resp.Body.Close()
 
@@ -175,7 +175,7 @@ func (t *WebSearch) Execute(ctx context.Context, input any) (*tools.ToolResult, 
 		if errors.Is(reqCtx.Err(), context.Canceled) || errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
 			return nil, reqCtx.Err()
 		}
-		return nil, fmt.Errorf("parse search results: %w", parseErr)
+		return tools.BuildToolResult(false, fmt.Sprintf("Failed to parse search results: %v", parseErr), nil), nil
 	}
 
 	if isBlocked {

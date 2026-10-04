@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -24,7 +25,10 @@ const (
 	webFetchUserAgent      = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
 )
 
-var globalIPv6Unicast = netip.MustParsePrefix("2000::/3")
+var (
+	globalIPv6Unicast    = netip.MustParsePrefix("2000::/3")
+	nat64WellKnownPrefix = netip.MustParsePrefix("64:ff9b::/96")
+)
 
 var nonPublicIPPrefixes = [...]netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
@@ -43,7 +47,6 @@ var nonPublicIPPrefixes = [...]netip.Prefix{
 	netip.MustParsePrefix("224.0.0.0/4"),
 	netip.MustParsePrefix("240.0.0.0/4"),
 	netip.MustParsePrefix("::/96"),
-	netip.MustParsePrefix("64:ff9b::/96"),
 	netip.MustParsePrefix("64:ff9b:1::/48"),
 	netip.MustParsePrefix("100::/64"),
 	netip.MustParsePrefix("2001::/23"),
@@ -88,7 +91,7 @@ func (t *WebFetch) Name() string { return "web_fetch" }
 func (t *WebFetch) Capabilities() tools.CapabilitySet { return tools.CapabilityUseNetwork }
 
 func (t *WebFetch) Description() string {
-	return "Fetches and converts a specific web page into clean, readable Markdown. Use this tool ONLY when you already have a target HTTP or HTTPS URL (e.g. from user prompt, codebase, or prior web_search result). Do NOT use this tool to search for keywords or discover links—use web_search for discovery."
+	return "Fetches a web page by URL and converts it to readable Markdown."
 }
 
 func (t *WebFetch) Schema() any {
@@ -97,7 +100,7 @@ func (t *WebFetch) Schema() any {
 		"properties": map[string]any{
 			"url": map[string]any{
 				"type":        "string",
-				"description": "The specific HTTP or HTTPS URL of the page to fetch (e.g. 'https://docs.example.com/api'). Must be a valid URL, not search keywords.",
+				"description": "The HTTP or HTTPS URL of the page to fetch",
 			},
 			"timeout_seconds": map[string]any{
 				"type":        "integer",
@@ -139,7 +142,10 @@ func (t *WebFetch) Execute(ctx context.Context, input any) (*tools.ToolResult, e
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("fetch %s: %w", target.Redacted(), err)
+		if errors.Is(requestCtx.Err(), context.Canceled) || errors.Is(requestCtx.Err(), context.DeadlineExceeded) {
+			return nil, requestCtx.Err()
+		}
+		return tools.BuildToolResult(false, fmt.Sprintf("Web fetch failed: %v", err), nil), nil
 	}
 	defer response.Body.Close()
 
@@ -151,7 +157,7 @@ func (t *WebFetch) Execute(ctx context.Context, input any) (*tools.ToolResult, e
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxWebFetchBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("read response body: %w", err)
+		return tools.BuildToolResult(false, fmt.Sprintf("Failed to read response body: %v", err), nil), nil
 	}
 	if len(body) > maxWebFetchBytes {
 		return tools.BuildToolResult(false, "Response exceeds 5 MiB download limit", nil), nil
@@ -159,14 +165,14 @@ func (t *WebFetch) Execute(ctx context.Context, input any) (*tools.ToolResult, e
 
 	article, err := readability.FromReader(bytes.NewReader(body), response.Request.URL)
 	if err != nil {
-		return nil, fmt.Errorf("extract readable content: %w", err)
+		return tools.BuildToolResult(false, fmt.Sprintf("Failed to extract readable content: %v", err), nil), nil
 	}
 	if article.Node == nil {
 		return tools.BuildToolResult(false, "No readable content found", nil), nil
 	}
 	markdown, err := htmltomarkdown.ConvertNode(article.Node)
 	if err != nil {
-		return nil, fmt.Errorf("convert readable content to Markdown: %w", err)
+		return tools.BuildToolResult(false, fmt.Sprintf("Failed to convert content to Markdown: %v", err), nil), nil
 	}
 	content := strings.TrimSpace(string(markdown))
 	if content == "" {
@@ -263,8 +269,15 @@ func isPublicIP(ip netip.Addr) bool {
 	if !ip.IsValid() || ip.Zone() != "" || !ip.IsGlobalUnicast() || ip.IsPrivate() {
 		return false
 	}
-	if ip.Is6() && !globalIPv6Unicast.Contains(ip) {
-		return false
+	if ip.Is6() {
+		if nat64WellKnownPrefix.Contains(ip) {
+			b := ip.As16()
+			embeddedIPv4 := netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
+			return isPublicIP(embeddedIPv4)
+		}
+		if !globalIPv6Unicast.Contains(ip) {
+			return false
+		}
 	}
 	for _, prefix := range nonPublicIPPrefixes {
 		if prefix.Contains(ip) {

@@ -17,6 +17,7 @@ type managerTestTool struct {
 	calls        int
 	input        any
 	result       *ToolResult
+	errValue     error
 	panicValue   any
 }
 
@@ -61,6 +62,9 @@ func (t *managerTestTool) Execute(_ context.Context, input any) (*ToolResult, er
 	t.input = input
 	if t.panicValue != nil {
 		panic(t.panicValue)
+	}
+	if t.errValue != nil {
+		return nil, t.errValue
 	}
 	if t.result != nil {
 		return t.result, nil
@@ -281,6 +285,13 @@ func TestManagerPlanResearchAllowsInspectionAndWeb(t *testing.T) {
 	} {
 		tool := &managerTestTool{name: name, capabilities: caps}
 		registered[name] = tool
+		if caps == CapabilityUseNetwork {
+			// Web research tools declare plan-research safety at registration.
+			if err := registry.Register(tool, ToolMetadata{CanonicalName: name, Family: "web", CapabilityTags: []string{"web"}, Access: ToolAccessRead, SideEffect: ToolSideEffectNetwork, PlanResearchSafe: true}); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
 		if err := registry.Register(tool); err != nil {
 			t.Fatal(err)
 		}
@@ -472,11 +483,67 @@ func TestManagerRecoversToolPanic(t *testing.T) {
 	var events []Event
 	manager.SetReporter(func(event Event) { events = append(events, event) })
 	result, err := manager.Execute(WithApprovalMode(context.Background(), ApprovalSuperman), "read_file", nil)
-	if result != nil || err == nil || !strings.Contains(err.Error(), `tool "read_file" panicked: boom`) {
-		t.Fatalf("panic result=%#v err=%v", result, err)
+	if err != nil || result == nil || result.Success || !strings.Contains(result.Message, `tool "read_file" panicked: boom`) {
+		t.Fatalf("panic must be contained as a failed result, result=%#v err=%v", result, err)
+	}
+	if outcome := ClassifyToolOutcome(result, err); outcome != ToolOutcomeFatal {
+		t.Fatalf("expected panic to classify as fatal, got %s", outcome)
 	}
 	if len(events) != 2 || events[0].Status != "running" || events[1].Status != "failed" || !strings.Contains(events[1].Message, "panicked") {
 		t.Fatalf("panic was not reported as a tool failure: %#v", events)
+	}
+}
+
+func TestManagerExecuteEncapsulatesOperationalError(t *testing.T) {
+	failing := &managerTestTool{name: "web_fetch", errValue: errors.New("connection reset by peer")}
+	registry := NewRegistry()
+	if err := registry.Register(failing); err != nil {
+		t.Fatal(err)
+	}
+	manager := NewManager(registry)
+	result, err := manager.Execute(WithApprovalMode(context.Background(), ApprovalSuperman), "web_fetch", nil)
+	if err != nil {
+		t.Fatalf("operational error must be encapsulated in the result, got: %v", err)
+	}
+	if result == nil || result.Success || !strings.Contains(result.Message, "connection reset by peer") {
+		t.Fatalf("expected failed result carrying the error, got %#v", result)
+	}
+	if result.Error == nil || result.Error.Class != ErrorClassToolExecution || !result.Retryable {
+		t.Fatalf("expected tool-execution error class with retryable=true, got %#v", result.Error)
+	}
+	if outcome := ClassifyToolOutcome(result, err); outcome != ToolOutcomeRecoverable {
+		t.Fatalf("expected recoverable outcome, got %s", outcome)
+	}
+}
+
+func TestManagerExecuteTimeoutVersusCancel(t *testing.T) {
+	registry := NewRegistry()
+	timedOut := &managerTestTool{name: "web_search", errValue: context.DeadlineExceeded}
+	if err := registry.Register(timedOut); err != nil {
+		t.Fatal(err)
+	}
+	manager := NewManager(registry)
+	result, err := manager.Execute(WithApprovalMode(context.Background(), ApprovalSuperman), "web_search", nil)
+	if err != nil {
+		t.Fatalf("tool timeout must be encapsulated, got: %v", err)
+	}
+	if result.Error == nil || result.Error.Class != "temporary" || !result.Retryable {
+		t.Fatalf("expected temporary retryable error class for a tool timeout, got %#v", result.Error)
+	}
+	if outcome := ClassifyToolOutcome(result, err); outcome != ToolOutcomeRecoverable {
+		t.Fatalf("expected timeout to classify as recoverable, got %s", outcome)
+	}
+
+	cancelRegistry := NewRegistry()
+	cancelled := &managerTestTool{name: "web_search", errValue: context.Canceled}
+	if err := cancelRegistry.Register(cancelled); err != nil {
+		t.Fatal(err)
+	}
+	cancelManager := NewManager(cancelRegistry)
+	ctx, cancel := context.WithCancel(WithApprovalMode(context.Background(), ApprovalSuperman))
+	cancel()
+	if result, err := cancelManager.Execute(ctx, "web_search", nil); err == nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected user cancellation to propagate, got result=%#v err=%v", result, err)
 	}
 }
 

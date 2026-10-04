@@ -74,8 +74,8 @@ func TestCatalogPreservesReadOnlyAndSideProfileBoundaries(t *testing.T) {
 		{catalogTool{name: "glob", caps: CapabilityReadWorkspace}, ToolMetadata{CanonicalName: "glob", Family: "repository", CapabilityTags: []string{"glob"}, Access: ToolAccessRead, SideEffect: ToolSideEffectNone}},
 		{catalogTool{name: "write_file", caps: CapabilityWriteWorkspace}, ToolMetadata{CanonicalName: "write_file", Family: "filesystem", CapabilityTags: []string{"write"}, Access: ToolAccessWrite, SideEffect: ToolSideEffectWorkspace}},
 		{catalogTool{name: "execute_command", caps: CapabilityExecuteProcess}, ToolMetadata{CanonicalName: "execute_command", Family: "shell", CapabilityTags: []string{"execute"}, Access: ToolAccessDestructive, SideEffect: ToolSideEffectProcess}},
-		{catalogTool{name: "web_fetch", caps: CapabilityUseNetwork}, ToolMetadata{CanonicalName: "web_fetch", Family: "web", CapabilityTags: []string{"fetch"}, Access: ToolAccessRead, SideEffect: ToolSideEffectNetwork}},
-		{catalogTool{name: "web_search", caps: CapabilityUseNetwork}, ToolMetadata{CanonicalName: "web_search", Family: "web", CapabilityTags: []string{"search"}, Access: ToolAccessRead, SideEffect: ToolSideEffectNetwork}},
+		{catalogTool{name: "web_fetch", caps: CapabilityUseNetwork}, ToolMetadata{CanonicalName: "web_fetch", Family: "web", CapabilityTags: []string{"fetch"}, Access: ToolAccessRead, SideEffect: ToolSideEffectNetwork, PlanResearchSafe: true}},
+		{catalogTool{name: "web_search", caps: CapabilityUseNetwork}, ToolMetadata{CanonicalName: "web_search", Family: "web", CapabilityTags: []string{"search"}, Access: ToolAccessRead, SideEffect: ToolSideEffectNetwork, PlanResearchSafe: true}},
 	}
 	for _, entry := range entries {
 		if err := registry.Register(entry.tool, entry.meta); err != nil {
@@ -129,5 +129,35 @@ func TestParallelSafetyIsExplicitAndFailClosed(t *testing.T) {
 	unknown, _ := registry.Descriptor("unknown")
 	if !safe.ParallelSafe || unknown.ParallelSafe {
 		t.Fatalf("parallel safety safe=%v unknown=%v", safe.ParallelSafe, unknown.ParallelSafe)
+	}
+}
+
+func TestSummaryLineFirstSentenceAndCap(t *testing.T) {
+	first := ToolDescriptor{Name: "web_search", Description: "Searches the web for discovery. Second sentence with details that must be dropped."}
+	if got := first.SummaryLine(); got != "web_search: Searches the web for discovery." {
+		t.Fatalf("first sentence not used: %q", got)
+	}
+	long := ToolDescriptor{Name: "sample", Description: strings.Repeat("purposeful ", 30)}
+	line := long.SummaryLine()
+	if len(line) > len("sample: ")+summaryLineMax+3 || strings.Contains(line, "purposeful purposeful purposeful purposeful purposeful purposeful purposeful purposeful purposeful purposeful purposeful purposeful purposeful") {
+		t.Fatalf("summary line not capped: %d chars: %q", len(line), line)
+	}
+	if !strings.HasPrefix(line, "sample: ") || !strings.HasSuffix(line, "…") {
+		t.Fatalf("capped line malformed: %q", line)
+	}
+}
+
+func TestPlanningSafeIsCapabilityDrivenNotNameDriven(t *testing.T) {
+	research := ToolDescriptor{Name: "docs_lookup", Family: "research", Access: ToolAccessRead, SideEffect: ToolSideEffectNetwork, PlanResearchSafe: true}
+	if !research.PlanningSafe() {
+		t.Fatal("declared read+network research tool denied planning safety; the web family string must not gate it")
+	}
+	undeclared := ToolDescriptor{Name: "send_message", Family: "delegation", Access: ToolAccessRead, SideEffect: ToolSideEffectNetwork}
+	if undeclared.PlanningSafe() {
+		t.Fatal("undeclared read+network tool must not be planning safe")
+	}
+	writer := ToolDescriptor{Name: "writer", Family: "research", Access: ToolAccessWrite, SideEffect: ToolSideEffectNone}
+	if writer.PlanningSafe() {
+		t.Fatal("write tool must not be planning safe")
 	}
 }
