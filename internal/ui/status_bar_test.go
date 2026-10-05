@@ -30,8 +30,70 @@ func TestResponsiveHeaderBreakpoints(t *testing.T) {
 	// 2. Token metrics (>= 80 cols)
 	model.width = 80
 	wideHeader := model.HeaderView()
-	if !strings.Contains(wideHeader, "16k/128k") {
+	if !strings.Contains(wideHeader, "16k / 128k") {
 		t.Fatalf("wide header should include token usage:\n%s", wideHeader)
+	}
+}
+
+func TestHeaderActivePhaseIndicator(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sess := api.Session{ID: "header-active"}
+	model := newTestModel(sess, ctx, cancel)
+	model.width = 100
+
+	// Idle state: no Running indicator
+	idleHeader := model.HeaderView()
+	if strings.Contains(idleHeader, "Running") || strings.Contains(idleHeader, "Working") {
+		t.Fatalf("idle header must not contain Running/Working indicator:\n%s", idleHeader)
+	}
+
+	// Active running state
+	model.active = &activeTask{id: 1, ctx: ctx, cancel: cancel, kind: taskAgent}
+	activeHeader := model.HeaderView()
+	if !strings.Contains(activeHeader, "Running") {
+		t.Fatalf("active header must contain Running heartbeat:\n%s", activeHeader)
+	}
+	if strings.Contains(activeHeader, "Working") {
+		t.Fatalf("header must not contain Working:\n%s", activeHeader)
+	}
+
+	// Plan phase state
+	model.phase = "planning"
+	planHeader := model.HeaderView()
+	if !strings.Contains(planHeader, "Planning…") {
+		t.Fatalf("planning header must contain Planning…:\n%s", planHeader)
+	}
+
+	// Reconnecting state with attempt counter
+	model.reconnecting = true
+	model.retryAttempt = 1
+	retryHeader := model.HeaderView()
+	if !strings.Contains(retryHeader, "Reconnecting… (1)") {
+		t.Fatalf("retry header must contain Reconnecting… (1):\n%s", retryHeader)
+	}
+
+	// Reconnecting state without counter
+	model.retryAttempt = 0
+	retryHeaderNoCount := model.HeaderView()
+	if !strings.Contains(retryHeaderNoCount, "Reconnecting…") {
+		t.Fatalf("retry header must contain Reconnecting…:\n%s", retryHeaderNoCount)
+	}
+}
+
+func TestTokenSummaryFormat(t *testing.T) {
+	if got := tokenSummary(1200, 0, 128000); got != "1.2k / 128k (1%)" {
+		t.Fatalf("expected %q, got %q", "1.2k / 128k (1%)", got)
+	}
+	if got := tokenSummary(12000, 4000, 128000); got != "16k / 128k (13%)" {
+		t.Fatalf("expected %q, got %q", "16k / 128k (13%)", got)
+	}
+	if got := tokenSummary(450, 0, 128000); got != "450 / 128k (0%)" {
+		t.Fatalf("expected %q, got %q", "450 / 128k (0%)", got)
+	}
+	if got := tokenSummary(1200, 0, 0); got != "1.2k / ?" {
+		t.Fatalf("expected %q, got %q", "1.2k / ?", got)
 	}
 }
 

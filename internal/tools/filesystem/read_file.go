@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	maxWholeFileLines = 400
-	maxReadRangeLines = 300
+	maxWholeFileLines = 1500
+	maxReadRangeLines = 1000
 )
 
 type ReadFileInput struct {
@@ -42,7 +42,7 @@ func (t *ReadFile) Name() string { return "read_file" }
 func (t *ReadFile) Capabilities() tools.CapabilitySet { return tools.CapabilityReadWorkspace }
 
 func (t *ReadFile) Description() string {
-	return "Reads a file, optionally by 1-based start_line/end_line. Returns numbered lines, hash, and total lines."
+	return "Reads a file. By default reads the entire file (up to 1,500 lines). For targeted inspection of large files, pass start_line and end_line."
 }
 
 func (t *ReadFile) Schema() any {
@@ -55,11 +55,11 @@ func (t *ReadFile) Schema() any {
 			},
 			"start_line": map[string]any{
 				"type":        "integer",
-				"description": "Optional 1-based inclusive start line",
+				"description": "Optional 1-based inclusive start line (required for files over 1,500 lines)",
 			},
 			"end_line": map[string]any{
 				"type":        "integer",
-				"description": "Optional 1-based inclusive end line",
+				"description": "Optional 1-based inclusive end line (max range 1,000 lines per read)",
 			},
 		},
 		"required": []string{"path"},
@@ -118,7 +118,7 @@ func (t *ReadFile) Execute(ctx context.Context, input any) (*tools.ToolResult, e
 
 	truncated := false
 	if !ranged && total > maxWholeFileLines {
-		previewEnd := min(total, 80)
+		previewEnd := min(total, 100)
 		if len(lines) > previewEnd {
 			lines = lines[:previewEnd]
 		}
@@ -128,7 +128,7 @@ func (t *ReadFile) Execute(ctx context.Context, input any) (*tools.ToolResult, e
 			RequestedRange: "all", ReturnedRange: fmt.Sprintf("1-%d", previewEnd),
 			Content: content, Truncated: true,
 		}
-		return truncatedRead(fmt.Sprintf("File has %d lines (%d bytes); pass start_line/end_line instead of reading the whole file", total, info.Size()), out), nil
+		return truncatedRead(fmt.Sprintf("File has %d lines (%d bytes), exceeding the 1,500 whole-file limit. Previewing lines 1–%d. Please call read_file with start_line and end_line for the range you need.", total, info.Size(), previewEnd), out), nil
 	} else if ranged && end-start+1 > maxReadRangeLines {
 		end = start + maxReadRangeLines - 1
 		truncated = true

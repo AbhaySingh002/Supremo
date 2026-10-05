@@ -70,7 +70,7 @@ func newOpenAIProvider(apiKey, model, endpoint string) *OpenAIProvider {
 	if endpoint == "" {
 		endpoint = openAIEndpoint
 	}
-	return &OpenAIProvider{client: &http.Client{Timeout: 60 * time.Second}, endpoint: endpoint, apiKey: apiKey, model: model}
+	return &OpenAIProvider{client: newHTTPClient(), endpoint: endpoint, apiKey: apiKey, model: model}
 }
 
 type openAIMessage struct {

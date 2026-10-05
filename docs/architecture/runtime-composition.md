@@ -7,9 +7,10 @@ session-local mutable pieces on demand.
 ~~~text
 cmd/supremo
 → app.NewWithRuntimeOverrides
+  → persistent workspace trust store (security.TrustStore)
   → In-memory state store and temporary artifact manager
   → provider registry and provider manager
-  → static tool registry, question service, interaction broker
+  → dynamic tool registry, question service, interaction broker
   → durable transcript and context compiler
   → RuntimeManager (one Agent per session)
   → SubagentManager (durable child sessions)
@@ -21,7 +22,7 @@ cmd/supremo
 
 | Shared per workspace | Isolated per live session |
 | --- | --- |
-| State store, transcript storage, compiler, provider manager, tool registry, interaction broker | Agent inbox and driver, cancellation, phase, tool manager, pending approval, hooks, observation/repeat state, and progress route |
+| Workspace trust store, state store, transcript storage, compiler, provider manager, tool registry, interaction broker | Agent inbox and driver, cancellation, phase, tool manager, pending approval, hooks, observation/repeat state, and progress route |
 
 RuntimeManager.For(sessionID) returns the same in-process Agent for repeat
 calls to that session and a different Agent for another session. This lets two
@@ -57,6 +58,8 @@ internal/app registers built-in capabilities explicitly:
 | Tool | tools.Tool and tools.ToolMetadata | tool registry |
 | Tool hooks | before/after/user-input observer contracts | runtime hook set |
 | Human interaction | question service and interaction broker | app/backend |
+| Workspace security | security.TrustStore and restricted mode | security |
+| Shell inspection | hostexec.ValidateReadOnlyCommand AST parser | hostexec |
 | Client updates | durable events plus agent.ProgressEvent | backend subscription |
 
 There is deliberately no dynamic plugin loader. Adding an in-tree capability

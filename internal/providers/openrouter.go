@@ -32,7 +32,7 @@ func NewOpenRouterProvider(_ context.Context, apiKey, model, endpoint string) (*
 	if endpoint == "" {
 		endpoint = openRouterEndpoint
 	}
-	httpClient := &http.Client{Timeout: 60 * time.Second}
+	httpClient := newHTTPClient()
 	client := openrouter.New(
 		openrouter.WithSecurity(apiKey),
 		openrouter.WithServerURL(endpoint),

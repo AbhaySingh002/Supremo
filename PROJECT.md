@@ -36,6 +36,10 @@ one-shot CLI -> app.AgentAPI -------------------------------┤
 | `internal/providers` | Provider registry, protocol adapters, streaming, retries, usage, and model catalogs |
 | `internal/tools` | Tool registry, descriptors, policy, approvals, execution, and activity |
 | `internal/tools/filesystem` | Path locks, read hashes, CAS mutations, atomic writes, and rewind checkpoints |
+| `internal/tools/web` | DuckDuckGo search (`web_search`) and HTML article extraction (`web_fetch`) with SSRF and NAT64 protection |
+| `internal/security` | Persistent workspace trust store, restricted mode gating, and startup interactive trust dialog |
+| `internal/hostexec` | Shell parsing, AST-based inspection validation, shell quoting, and command word splitting |
+| `internal/parser` | Turn progress, `<status>` tag extraction, and structured model response parsing |
 | `internal/capabilities` | Plan guards, observation reuse, and repeat-call feedback |
 | `internal/ui` | Bubble Tea frontend state, API intents, rendering, selectors, and local terminal actions |
 
@@ -43,10 +47,12 @@ one-shot CLI -> app.AgentAPI -------------------------------┤
 
 | Scenario | Path and durable outcome |
 | --- | --- |
-| Start the TUI | `cmd/supremo` starts `backend.Service`, opens a session, then passes the service to `ui.New` as `api.Client` |
+| Start the TUI | `cmd/supremo` verifies workspace trust via `security.TrustStore`, prompts if untrusted, starts `backend.Service`, opens a session, and passes `api.Client` to `ui.New` |
+| Untrusted workspace | In restricted mode, repository instruction loading (`SUPREMO.md`/`AGENTS.md`) is gated and tool permissions are restricted until trust is granted via `/trust allow` |
 | Submit a prompt | The backend stores an idempotent queued run; the session worker records run start/end around `RuntimeManager.Run` |
 | Build a provider request | The agent asks `context.Compiler` to prepare a request, freezes and hashes the exact envelope, resolves pressure, commits the manifest, records the prompt artifact, then calls the provider |
 | Reach a context limit | The agent prunes oversized tool output or compacts the oldest safe prefix, appends a surface replacement, and rebuilds from durable state |
+| Plan Mode command | `internal/hostexec` parses shell commands via AST; safe inspection tools are permitted, while mutating commands, redirections, or pagers are blocked |
 | Execute tool calls | Calls prepare in model order, only `ParallelSafe` bodies overlap, exclusive calls create barriers, and every result commits in model order |
 | Mutate a file | Policy and approval checks run before filesystem path locking, hash comparison, checkpointing, and atomic replacement |
 | Delegate work | `SubagentManager` creates a child session with immutable scope and a durable FIFO queue; the child receives its own runtime |

@@ -24,6 +24,8 @@ Do not add speculative abstractions, plugin systems, dependencies, compatibility
 - `internal/state` and `internal/sessionlog` own in-memory storage, typed events, replay, projections, and temporary artifacts
 - `internal/providers` adapts provider protocols. It must not own agent-loop policy or durable messages
 - `internal/tools` owns tool metadata, policy, approvals, checkpoints, and execution. Filesystem compare-and-swap (CAS) checks remain in filesystem tools
+- `internal/security` owns workspace trust state, persistent decision storage, and restricted-mode policy gating
+- `internal/hostexec` owns AST-based shell parsing, word splitting, command validation, and shell quoting
 
 Interactive frontends must use `api.Client`. The legacy `app.AgentAPI` exists only for one-shot CLI behavior and focused tests. Do not add new frontend calls to concrete agents.
 

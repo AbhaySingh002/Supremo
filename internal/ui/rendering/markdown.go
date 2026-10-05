@@ -52,12 +52,13 @@ func supremoMarkdownStyle() ansi.StyleConfig {
 	style := glamourstyles.DarkStyleConfig
 
 	text := "#E2E8F0"
-	h1Color := "#E8B84A" // Warm Gold / Amber (Supremo Accent)
-	h2Color := "#38BDF8" // Vibrant Sky Blue / Cyan (Crisp Major Section)
-	h3Color := "#A99BE0" // Soft Lavender / Violet (Supremo Plan & Orchestration)
-	h4Color := "#70C991" // Soft Mint / Emerald (Supremo Success & Ready)
-	h5Color := "#E2E8F0" // Crisp Body Foreground (Subtle Heading)
-	h6Color := "#94A3B8" // Slate Muted (Low-emphasis Heading)
+	strongColor := "#F5D77F" // Warm Soft Champagne / Gold Highlight (Matches Supremo Accent)
+	h1Color := "#E8B84A"     // Warm Gold / Amber (Supremo Accent)
+	h2Color := "#38BDF8"     // Vibrant Sky Blue / Cyan (Crisp Major Section)
+	h3Color := "#A99BE0"     // Soft Lavender / Violet (Supremo Plan & Orchestration)
+	h4Color := "#70C991"     // Soft Mint / Emerald (Supremo Success & Ready)
+	h5Color := "#F0A986"     // Warm Peach / Terracotta (Supremo Activity & Write)
+	h6Color := "#94A3B8"     // Slate Muted (Low-emphasis Heading)
 	codeColor := "#E29A61"
 	codeBg := "#171C24"
 	hrColor := "#334155"
@@ -74,6 +75,10 @@ func supremoMarkdownStyle() ansi.StyleConfig {
 	style.Document.Margin = &margin
 	style.Document.Color = &text
 	style.Paragraph.Color = &text
+
+	// Strong (bold) text: luminous soft champagne gold tint matching the Supremo accent palette
+	style.Strong.Bold = &bold
+	style.Strong.Color = &strongColor
 
 	// Headings: clean left-aligned typography without artificial pseudo-borders or pipes
 	style.Heading.Bold = &bold
@@ -115,6 +120,10 @@ func supremoMarkdownStyle() ansi.StyleConfig {
 	style.H6.Prefix = ""
 	style.H6.Suffix = ""
 	style.H6.BackgroundColor = nil
+
+	// Definition lists
+	style.DefinitionTerm.Bold = &bold
+	style.DefinitionTerm.Color = &strongColor
 
 	// Inline code: warm orange text with visible surface pill and padding
 	style.Code.Color = &codeColor

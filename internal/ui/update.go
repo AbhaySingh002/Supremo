@@ -1548,8 +1548,13 @@ func (m *Model) applyProgress(event progressEvent) tea.Cmd {
 	}
 	switch event.Kind {
 	case progressStream:
+		m.collapseActiveThought()
+		m.reconnecting = false
+		m.retryAttempt = 0
 		return m.appendStreamingChunk(event.Message)
 	case progressThought:
+		m.reconnecting = false
+		m.retryAttempt = 0
 		m.appendThoughtChunk(event.Message)
 		return nil
 	case progressDebug:
@@ -1557,6 +1562,8 @@ func (m *Model) applyProgress(event progressEvent) tea.Cmd {
 	case progressActivity:
 		m.setStatus(event.Message)
 	case progressError:
+		m.reconnecting = false
+		m.retryAttempt = 0
 		m.appendEntry(entryError, event.Message)
 	case progressSessionName:
 		if event.Message != "" {
@@ -1572,9 +1579,13 @@ func (m *Model) applyProgress(event progressEvent) tea.Cmd {
 		}
 		m.setStatus(message)
 	case progressCompletion:
+		m.reconnecting = false
+		m.retryAttempt = 0
 		m.phase = "completion"
-		m.setStatus("Complete")
+		m.activityText = "Complete"
 	case progressApproval:
+		m.reconnecting = false
+		m.retryAttempt = 0
 		if event.ToolStatus == "waiting approval" {
 			m.approval = approval.NewApprovalModel(event.Tool, truncate(event.Arguments, 4_000), rendering.NewStyles())
 			m.planQuestion = nil
@@ -1593,9 +1604,16 @@ func (m *Model) applyProgress(event progressEvent) tea.Cmd {
 			return m.input.Focus()
 		}
 	case progressTool:
+		m.reconnecting = false
+		m.retryAttempt = 0
 		m.recordToolEvent(event)
 	case progressRetry:
-		m.setStatus(event.Message)
+		m.reconnecting = true
+		if event.Attempt > 0 {
+			m.retryAttempt = event.Attempt
+		} else {
+			m.retryAttempt++
+		}
 	case progressIteration:
 		return m.waitForProvider()
 	}
@@ -1661,6 +1679,7 @@ func (m *Model) recordToolEvent(event progressEvent) {
 	label := m.conciseToolLabel(event.Tool, event.ToolStatus, event.Arguments)
 	switch event.ToolStatus {
 	case "waiting approval":
+		m.collapseActiveThought()
 		m.foldStreamingIntoActivity()
 		entry := newToolEntry("Approval required — "+label, event)
 		entry.details = m.approvalToolDetails(event)
@@ -1681,10 +1700,8 @@ func (m *Model) recordToolEvent(event progressEvent) {
 		m.noteOutput()
 		m.rebuildFeed()
 	case "running":
-		folded := m.foldStreamingIntoActivity()
-		if !folded && (m.activityText == "Working..." || m.activityText == "Preparing response" || m.activityText == "") {
-			m.setStatus("Running " + label + "…")
-		}
+		m.collapseActiveThought()
+		m.foldStreamingIntoActivity()
 		entry := newToolEntry(label, event)
 		entry.startTime = time.Now()
 		m.entries = append(m.entries, entry)
@@ -1904,13 +1921,19 @@ func (m *Model) openToolDetails(index int) tea.Cmd {
 func (m *Model) openLatestToolDetails() (bool, tea.Cmd) {
 	for index := len(m.entries) - 1; index >= 0; index-- {
 		entry := m.entries[index]
-		if entry.kind == entryThought && entry.content != "" {
-			m.entries[index].expanded = !m.entries[index].expanded
+		if entry.kind == entryUser || entry.kind == entryCommand {
+			break
+		}
+		if entry.kind == entryThought && entry.content != "" && !entry.expanded {
+			m.entries[index].expanded = true
 			m.entries[index].dirty = true
 			m.invalidateFeedPrefix()
 			m.rebuildFeed()
 			return true, nil
 		}
+	}
+	for index := len(m.entries) - 1; index >= 0; index-- {
+		entry := m.entries[index]
 		runningCommand := toolFamilyFor(entry.tool) == toolCommand && strings.EqualFold(entry.toolStatus, "running")
 		if entry.kind == entryTool && toolHasDetails(entry, runningCommand) {
 			if indices := m.toolBatchIndices(entry.toolBatchID); len(indices) > 1 && m.collapsedToolBatches[entry.toolBatchID] {
@@ -1920,6 +1943,13 @@ func (m *Model) openLatestToolDetails() (bool, tea.Cmd) {
 				return true, nil
 			}
 			return true, m.openToolDetails(index)
+		}
+		if entry.kind == entryThought && entry.content != "" {
+			m.entries[index].expanded = !m.entries[index].expanded
+			m.entries[index].dirty = true
+			m.invalidateFeedPrefix()
+			m.rebuildFeed()
+			return true, nil
 		}
 	}
 	return false, nil
@@ -1998,7 +2028,7 @@ func (m *Model) updateMouseSelection(msg tea.MouseMsg) (bool, tea.Cmd) {
 			handled, cmd := m.positionComposerCursor(msg)
 			if handled {
 				m.selection.input = true
-				m.selection.inputLeft = m.styles.Input.GetPaddingLeft() + lipgloss.Width(m.input.Prompt)
+				m.selection.inputLeft = m.composerPromptWidth()
 				m.selection.inputTop = m.composerTop()
 				m.selection.inputBottom = m.selection.inputTop + m.input.Height() - 1
 				m.selection.anchor = composerCursorOffset(m.input)
@@ -2097,7 +2127,7 @@ func (m *Model) positionComposerCursor(msg tea.MouseMsg) (bool, tea.Cmd) {
 		return false, nil
 	}
 	target := layout.rows[index]
-	x := max(0, mouse.X-m.styles.Input.GetPaddingLeft()-lipgloss.Width(m.input.Prompt))
+	x := max(0, mouse.X-m.composerPromptWidth())
 	display := target.Start
 	for display < target.End && lipgloss.Width(string(layout.projection.Runes[target.Start:display+1])) <= x {
 		display++
@@ -2223,7 +2253,7 @@ func phaseLabel(phase string) string {
 	case "completion":
 		return "Complete"
 	default:
-		return "Working…"
+		return "Running"
 	}
 }
 
