@@ -97,7 +97,17 @@ func (m Model) formatToolSummary(tool, status, arguments string) string {
 	path := prettyPath(toolLocation(arguments), m.workspace)
 	switch tool {
 	case "read_file":
-		return withTarget("Read", path)
+		summary := withTarget("Read", path)
+		startLine := toolIntArgument(arguments, "start_line")
+		endLine := toolIntArgument(arguments, "end_line")
+		if startLine > 0 && endLine > 0 {
+			return fmt.Sprintf("%s %d-%d", summary, startLine, endLine)
+		} else if startLine > 0 {
+			return fmt.Sprintf("%s %d+", summary, startLine)
+		} else if endLine > 0 {
+			return fmt.Sprintf("%s 1-%d", summary, endLine)
+		}
+		return summary
 	case "write_file", "replace_in_file":
 		return withTarget("Updated", path)
 	case "delete_file":
@@ -252,6 +262,49 @@ func toolArgument(arguments, key string) string {
 	return ""
 }
 
+// toolIntArgument parses an integer field from JSON arguments.
+func toolIntArgument(arguments, key string) int {
+	start := strings.Index(arguments, "{")
+	if start < 0 {
+		return 0
+	}
+	var payload map[string]any
+	if json.Unmarshal([]byte(arguments[start:]), &payload) != nil {
+		return 0
+	}
+	if val, ok := payload[key]; ok {
+		switch v := val.(type) {
+		case float64:
+			return int(v)
+		case int:
+			return v
+		case string:
+			n, _ := strconv.Atoi(v)
+			return n
+		}
+	}
+	return 0
+}
+
+func (m Model) toolRangeBadge(tool, arguments string) string {
+	if tool != "read_file" {
+		return ""
+	}
+	startLine := toolIntArgument(arguments, "start_line")
+	endLine := toolIntArgument(arguments, "end_line")
+	var text string
+	if startLine > 0 && endLine > 0 {
+		text = fmt.Sprintf("%d-%d", startLine, endLine)
+	} else if startLine > 0 {
+		text = fmt.Sprintf("%d+", startLine)
+	} else if endLine > 0 {
+		text = fmt.Sprintf("1-%d", endLine)
+	} else {
+		text = "full"
+	}
+	return m.styles.RangeBadge.Render(text)
+}
+
 // toolArguments parses an array of string fields from JSON arguments.
 func toolArguments(arguments, key string) []string {
 	start := strings.Index(arguments, "{")
@@ -346,7 +399,11 @@ func (m Model) renderToolBatch(indices []int) string {
 		meta = formatDuration(totalDuration)
 	}
 
-	left := "  " + status + " " + m.styles.ToolVerb.Render("Batch ") + "  " + m.styles.Text.Render(summary)
+	treeTop := m.styles.Muted.Render(m.glyph("┌", "+"))
+	treeMid := m.styles.Muted.Render(m.glyph("│", "|"))
+	treeBot := m.styles.Muted.Render(m.glyph("└", "+"))
+
+	left := "  " + treeTop + " " + status + " " + m.styles.ToolVerb.Render("Tools ") + "  " + m.styles.Text.Render(summary)
 	header := left
 	if meta != "" {
 		leftWidth := ansi.StringWidth(left)
@@ -358,11 +415,40 @@ func (m Model) renderToolBatch(indices []int) string {
 	if collapsed {
 		return header
 	}
-	children := make([]string, 0, len(indices))
+	children := make([]string, 0, len(indices)+1)
 	for _, index := range indices {
-		children = append(children, m.renderToolEntry(index, m.entries[index], m.active != nil && index == m.liveEntry, true))
+		raw := m.renderToolEntry(index, m.entries[index], m.active != nil && index == m.liveEntry, false)
+		trimmed := strings.TrimPrefix(raw, "  ")
+		lines := strings.Split(trimmed, "\n")
+		for _, line := range lines {
+			children = append(children, "  "+treeMid+" "+line)
+		}
 	}
-	return header + "\n" + m.styles.Text.PaddingLeft(2).Render(strings.Join(children, "\n"))
+	children = append(children, "  "+treeBot)
+	return header + "\n" + strings.Join(children, "\n")
+}
+
+// renderSingleToolTree formats a single tool execution inside a clean tree bracket.
+func (m Model) renderSingleToolTree(index int) string {
+	entry := m.entries[index]
+	live := m.active != nil && index == m.liveEntry
+	row := m.renderToolEntry(index, entry, live, false)
+	trimmed := strings.TrimPrefix(row, "  ")
+
+	treeTop := m.styles.Muted.Render(m.glyph("┌", "+"))
+	treeBot := m.styles.Muted.Render(m.glyph("└", "+"))
+
+	lines := strings.Split(trimmed, "\n")
+	if len(lines) == 1 {
+		return "  " + treeTop + " " + lines[0] + "\n  " + treeBot
+	}
+	treeMid := m.styles.Muted.Render(m.glyph("│", "|"))
+	out := []string{"  " + treeTop + " " + lines[0]}
+	for _, line := range lines[1:] {
+		out = append(out, "  "+treeMid+" "+line)
+	}
+	out = append(out, "  "+treeBot)
+	return strings.Join(out, "\n")
 }
 
 func (m Model) batchIconTool(indices []int) string {
@@ -499,20 +585,30 @@ func (m Model) renderToolEntry(index int, entry transcriptEntry, live, nested bo
 	}
 	meta := strings.Join(metaParts, " · ")
 
+	rangeBadge := m.toolRangeBadge(entry.tool, entry.arguments)
+	rangeWidth := 0
+	if rangeBadge != "" {
+		rangeWidth = ansi.StringWidth(rangeBadge) + 2
+	}
+
 	nestedIndent := "  "
 	if nested {
 		nestedIndent = "    "
 	}
 
 	prefix := nestedIndent + badge + " " + m.styles.ToolVerb.Render(verb) + "  "
-	budget := m.contentWidth() - ansi.StringWidth(prefix) - 2
+	budget := m.contentWidth() - ansi.StringWidth(prefix) - 2 - rangeWidth
 	if meta != "" {
 		budget -= ansi.StringWidth(meta) + 4
 	}
 	if budget < 12 {
 		budget = 12
 	}
-	left := prefix + labelStyle.Render(ansi.Truncate(target, budget, m.glyph("…", "...")))
+	targetRendered := labelStyle.Render(ansi.Truncate(target, budget, m.glyph("…", "...")))
+	if rangeBadge != "" {
+		targetRendered += "  " + rangeBadge
+	}
+	left := prefix + targetRendered
 	header := left
 	if meta != "" {
 		leftWidth := ansi.StringWidth(left)

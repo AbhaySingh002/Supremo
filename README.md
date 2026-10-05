@@ -79,10 +79,12 @@ supremo
 | Capability | Overview |
 | :--- | :--- |
 | **🔒 Local-First & Zero Telemetry** | Credentials, sessions, and files remain strictly local. Zero tracking. |
+| **🔐 Workspace Trust & Restricted Mode** | Claude Code-style interactive trust prompts and restricted execution safeguards for untrusted directories. |
 | **📊 Exact Token Accounting** | Live token meter (`0k/1048k`). Precise request envelopes compiled before dispatch. |
 | **⚡ Modern Charm v2 TUI** | Powered by `bubbletea/v2`, `lipgloss/v2`, and `bubbles/v2`. Smooth animations and OS task progress bars. |
+| **🌐 Web Search & Documentation Fetch** | Built-in DuckDuckGo search (`web_search`) and HTML article extraction (`web_fetch`) with SSRF filtering and NAT64 IPv6 support. |
 | **🛡️ Safe by Construction** | CAS filesystem locking, atomic writes, and tiered approval gates (`batman`, `strict`, `superman`, `dry-run`). |
-| **🧭 Plan Mode** | Draft and review architectural plans before modifying code (<kbd>Ctrl</kbd>+<kbd>P</kbd>). |
+| **🧭 Plan Mode & AST Shell Validation** | Draft architectural plans (<kbd>Ctrl</kbd>+<kbd>P</kbd>) with safe read-only shell commands validated by AST parser (`mvdan.cc/sh/v3/syntax`). |
 | **🤖 Isolated Subagents** | Delegate sub-tasks to child agent sessions with scoped authority. |
 | **🔌 Headless & API** | Scriptable CLI flags for CI/CD and authenticated loopback HTTP/SSE server. |
 
@@ -97,6 +99,7 @@ supremo
 | **`superman`** | `/superman` | Auto | Auto | Trusted autonomous scripts |
 | **`dry-run`** | `/dry-run` | Auto | Simulated & logged | Pre-execution verification |
 | **Plan Mode** | `/plan` | Allowed | Blocked; planning only | Architecture & research |
+| **Restricted Mode** | `/trust` | Read-only | Blocked (untrusted dir) | First-time directory safety |
 
 ---
 
@@ -108,11 +111,12 @@ supremo
 | `/provider` | Switch provider or configure credentials |
 | `/model` | Search and select models |
 | `/plan [goal]` | Toggle Plan Mode or research objective |
+| `/trust [allow]` | View or grant workspace trust |
 | `/diff` | Interactive workspace diff viewer |
 | `/tasks` | Inspect durable tasks, checklists, and plan state |
 | `/session` | List, switch, rename, or create sessions |
 | `/rewind` | Revert workspace files to checkpoints |
-| `/doctor` | Verify workspace, tool, and provider connectivity |
+| `/doctor` / `/debug` | Verify workspace, tool, and provider connectivity |
 | `/init` | Index workspace guidelines |
 
 #### Keyboard Shortcuts

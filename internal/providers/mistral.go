@@ -32,7 +32,7 @@ func NewMistralProvider(_ context.Context, apiKey, model, endpoint string) (*Mis
 	if model == "" {
 		model = defaultMistralModel
 	}
-	return &MistralProvider{client: &http.Client{Timeout: 60 * time.Second}, endpoint: endpoint, apiKey: apiKey, model: model}, nil
+	return &MistralProvider{client: newHTTPClient(), endpoint: endpoint, apiKey: apiKey, model: model}, nil
 }
 
 // Stream translates Mistral server-sent events into canonical events.

@@ -248,3 +248,17 @@ func doJSONStreamWithHeaders(ctx context.Context, client *http.Client, endpoint,
 	statusErr := &httpStatusError{code: resp.StatusCode, status: resp.Status, body: strings.TrimSpace(string(data)), retryAfter: retryAfter}
 	return nil, nil, statusErr.AsProviderFailure()
 }
+
+// newHTTPClient creates an HTTP client configured for LLM streaming.
+// It sets no whole-request timeout (so large SSE responses are never cut off mid-stream),
+// while bounding header arrival with ResponseHeaderTimeout and connection setup.
+func newHTTPClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = 90 * time.Second
+	transport.TLSHandshakeTimeout = 15 * time.Second
+	transport.IdleConnTimeout = 90 * time.Second
+	return &http.Client{
+		Transport: transport,
+		Timeout:   0,
+	}
+}

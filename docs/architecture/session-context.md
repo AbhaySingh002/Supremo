@@ -31,9 +31,13 @@ choose context; it never replaces the event log as ground truth.
 
 For every Step, RealContextBuilder calls context.Compiler.Prepare.
 Preparation only reads state. It loads the working set, session Surface,
-repository evidence, active profile, provider limit, and tool catalog; selects
-bounded candidates; and produces a provider-neutral prompt plus an uncommitted
-manifest.
+repository evidence, active profile, provider limit, and the dynamic tool catalog
+(where tool schemas and operational guidelines are generated dynamically from the
+registry rather than hardcoded into static prompt templates). When running in an
+untrusted workspace (restricted mode), repository instruction files (`SUPREMO.md`,
+`AGENTS.md`, `CLAUDE.md`) are gated from context compilation to prevent indirect prompt
+injection. Preparation selects bounded candidates and produces a provider-neutral
+prompt plus an uncommitted manifest.
 
 The Agent then makes the request deterministic:
 

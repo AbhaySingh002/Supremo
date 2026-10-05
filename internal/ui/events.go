@@ -2,7 +2,6 @@ package ui
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"github.com/AbhaySingh002/supremo/internal/api"
@@ -42,6 +41,7 @@ type progressEvent struct {
 	Step       int
 	CallID     string
 	Todos      []api.TodoItem
+	Attempt    int
 }
 
 func progressFromAPI(event api.Event) []progressEvent {
@@ -89,14 +89,11 @@ func progressFromAPI(event api.Event) []progressEvent {
 	case api.EventRetry:
 		var payload api.RetryDetail
 		_ = json.Unmarshal(event.Data, &payload)
-		message := "Provider retry scheduled"
-		if payload.Code != "" {
-			message += " after " + payload.Code
+		attempt := payload.Attempt + 1
+		if attempt <= 0 {
+			attempt = 1
 		}
-		if payload.DelayMillis > 0 {
-			message += fmt.Sprintf(" in %dms", payload.DelayMillis)
-		}
-		return []progressEvent{{Kind: progressRetry, SessionID: event.SessionID, Message: message + "."}}
+		return []progressEvent{{Kind: progressRetry, SessionID: event.SessionID, Attempt: attempt}}
 	case api.EventError:
 		var payload api.ErrorDetail
 		if json.Unmarshal(event.Data, &payload) == nil && payload.Message != "" {

@@ -222,15 +222,62 @@ func (m *Model) applySnapshot(snapshot api.SessionSnapshot) {
 	m.session = snapshot.Session
 	m.cursor = max(m.cursor, snapshot.AsOfCursor)
 
-	var savedIntent *transcriptEntry
-	if activeIdx := m.findActiveIntentEntry(); activeIdx >= 0 {
-		saved := m.entries[activeIdx]
-		savedIntent = &saved
-	} else if m.lastCompletedIntent != nil {
-		savedIntent = m.lastCompletedIntent
+	type turnState struct {
+		thoughts []transcriptEntry
+		intent   *transcriptEntry
+	}
+	var savedTurns []turnState
+	current := turnState{}
+	inTurn := false
+	for _, entry := range m.entries {
+		if entry.kind == entryUser || entry.kind == entryCommand {
+			if inTurn {
+				savedTurns = append(savedTurns, current)
+				current = turnState{}
+			}
+			inTurn = true
+			continue
+		}
+		if !inTurn {
+			continue
+		}
+		if entry.kind == entryThought {
+			current.thoughts = append(current.thoughts, entry)
+		} else if entry.kind == entryStatus {
+			if m.active != nil || !isEphemeralIntent(entry.content) {
+				saved := entry
+				current.intent = &saved
+			}
+		}
+	}
+	if inTurn {
+		savedTurns = append(savedTurns, current)
 	}
 
 	m.entries = m.transcriptFromMessages(snapshot.Messages)
+	if len(savedTurns) > 0 {
+		var newEntries []transcriptEntry
+		turnIdx := -1
+		for _, entry := range m.entries {
+			newEntries = append(newEntries, entry)
+			if entry.kind == entryUser || entry.kind == entryCommand {
+				turnIdx++
+				if turnIdx < len(savedTurns) {
+					st := savedTurns[turnIdx]
+					for _, th := range st.thoughts {
+						th.dirty = true
+						newEntries = append(newEntries, th)
+					}
+					if st.intent != nil {
+						it := *st.intent
+						it.dirty = true
+						newEntries = append(newEntries, it)
+					}
+				}
+			}
+		}
+		m.entries = newEntries
+	}
 	m.collapsedToolBatches = make(map[string]bool)
 	m.todos = todosFromMessages(snapshot.Messages)
 	if len(m.todos) > 0 {
@@ -282,24 +329,12 @@ func (m *Model) applySnapshot(snapshot api.SessionSnapshot) {
 			}
 		}
 	}
-
-	if savedIntent != nil {
-		lastUser := -1
-		for i := len(m.entries) - 1; i >= 0; i-- {
-			if m.entries[i].kind == entryUser {
-				lastUser = i
-				break
-			}
-		}
-		if lastUser >= 0 {
-			saved := *savedIntent
-			saved.dirty = true
-			m.entries = append(m.entries[:lastUser+1], append([]transcriptEntry{saved}, m.entries[lastUser+1:]...)...)
-			m.intentEntry = lastUser + 1
-			if m.active != nil {
-				m.liveEntry = m.intentEntry
-			}
-		}
+	if m.active != nil {
+		m.intentEntry = m.findActiveIntentEntry()
+		m.liveEntry = m.intentEntry
+	} else {
+		m.intentEntry = -1
+		m.liveEntry = -1
 	}
 	if len(snapshot.Runs) > 0 && m.active == nil {
 		last := snapshot.Runs[len(snapshot.Runs)-1]
@@ -347,26 +382,35 @@ func (m *Model) applyAPIEvent(event api.Event) tea.Cmd {
 		var run api.Run
 		_ = json.Unmarshal(event.Data, &run)
 		m.flushStreaming()
+		m.collapseActiveThought()
 		m.clearLiveStatus()
 		intentIdx := m.findActiveIntentEntry()
 		if intentIdx >= 0 {
-			switch run.Status {
-			case "failed":
-				m.entries[intentIdx].toolStatus = "failed"
-			case "cancelled", "interrupted":
-				m.entries[intentIdx].toolStatus = "cancelled"
-			default:
-				m.entries[intentIdx].toolStatus = "completed"
+			if isEphemeralIntent(m.entries[intentIdx].content) {
+				m.entries = append(m.entries[:intentIdx], m.entries[intentIdx+1:]...)
+				if m.streamingEntry > intentIdx {
+					m.streamingEntry--
+				}
+			} else {
+				switch run.Status {
+				case "failed":
+					m.entries[intentIdx].toolStatus = "failed"
+				case "cancelled", "interrupted":
+					m.entries[intentIdx].toolStatus = "cancelled"
+				default:
+					m.entries[intentIdx].toolStatus = "completed"
+				}
+				m.entries[intentIdx].dirty = true
 			}
-			m.entries[intentIdx].dirty = true
-			completed := m.entries[intentIdx]
-			m.lastCompletedIntent = &completed
 		}
 		m.intentEntry = -1
 		m.liveEntry = -1
 		m.activityText = ""
+		m.lastCompletedIntent = nil
 		m.active = nil
 		m.cancelling = false
+		m.reconnecting = false
+		m.retryAttempt = 0
 		m.approval = nil
 		if m.surface == surfaceApproval {
 			m.surface = surfaceNone
@@ -419,6 +463,9 @@ func (m *Model) applyAPIEvent(event api.Event) tea.Cmd {
 		var payload api.UsageDetail
 		if json.Unmarshal(event.Data, &payload) == nil {
 			m.inputTokens, m.outputTokens = payload.Usage.InputTokens, payload.Usage.OutputTokens
+			if payload.Usage.ContextLimit > 0 {
+				m.contextLimit = payload.Usage.ContextLimit
+			}
 		}
 	case api.EventSubagentDescriptor, api.EventSubagentQueued, api.EventSubagentRunStart, api.EventSubagentRunEnd:
 		return refreshSnapshotCmd(m.ctx, m.client, m.session.ID, m.sessionEpoch)

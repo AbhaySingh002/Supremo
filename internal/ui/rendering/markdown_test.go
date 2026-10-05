@@ -74,10 +74,16 @@ func TestRenderMarkdownModernElements(t *testing.T) {
 
 ### Section Three
 
+#### Section Four
+
+##### Section Five
+
+###### Section Six
+
 ---
 
 - First item
-- Second item with ` + "`inline_code`" + `
+- Second item with ` + "`inline_code`" + ` and **bold_keyword**
 
 > Important note
 `
@@ -110,11 +116,23 @@ func TestRenderMarkdownModernElements(t *testing.T) {
 	if !strings.Contains(plain, "Section Three") {
 		t.Fatalf("expected plain text to contain 'Section Three', got:\n%s", plain)
 	}
+	if !strings.Contains(plain, "Section Four") {
+		t.Fatalf("expected plain text to contain 'Section Four', got:\n%s", plain)
+	}
+	if !strings.Contains(plain, "Section Five") {
+		t.Fatalf("expected plain text to contain 'Section Five', got:\n%s", plain)
+	}
+	if !strings.Contains(plain, "Section Six") {
+		t.Fatalf("expected plain text to contain 'Section Six', got:\n%s", plain)
+	}
 	if !strings.Contains(plain, "inline_code") {
 		t.Fatalf("expected inline code text to be preserved, got:\n%s", plain)
 	}
+	if !strings.Contains(plain, "bold_keyword") {
+		t.Fatalf("expected bold keyword text to be preserved, got:\n%s", plain)
+	}
 
-	// Verify H1 and H2 color escapes are present
+	// Verify H1, H2, H3, H4, H5 color escapes are present
 	// H1: #E8B84A -> 232;184;74
 	if !strings.Contains(rendered, "232;184;74") {
 		t.Fatalf("expected H1 color #E8B84A (232;184;74) in rendered output, got:\n%s", rendered)
@@ -126,6 +144,19 @@ func TestRenderMarkdownModernElements(t *testing.T) {
 	// H3: #A99BE0 -> 169;155;224
 	if !strings.Contains(rendered, "169;155;224") {
 		t.Fatalf("expected H3 color #A99BE0 (169;155;224) in rendered output, got:\n%s", rendered)
+	}
+	// H4: #70C991 -> 112;201;145
+	if !strings.Contains(rendered, "112;201;145") {
+		t.Fatalf("expected H4 color #70C991 (112;201;145) in rendered output, got:\n%s", rendered)
+	}
+	// H5: #F0A986 -> 240;169;134
+	if !strings.Contains(rendered, "240;169;134") {
+		t.Fatalf("expected H5 color #F0A986 (240;169;134) in rendered output, got:\n%s", rendered)
+	}
+
+	// Verify Strong (bold) text color shade: #F5D77F -> 245;215;127
+	if !strings.Contains(rendered, "245;215;127") {
+		t.Fatalf("expected bold color #F5D77F (245;215;127) in rendered output, got:\n%s", rendered)
 	}
 
 	// Check smooth horizontal rule

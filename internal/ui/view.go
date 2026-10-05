@@ -79,7 +79,7 @@ func (m Model) windowTitle() string {
 		sessionName = m.session.ID
 	}
 	if m.active != nil {
-		phase := phaseLabel(m.phase)
+		phase := m.phaseLabel()
 		if phase != "" {
 			if sessionName != "" {
 				return fmt.Sprintf("Supremo [%s] · %s", phase, sessionName)
@@ -210,10 +210,7 @@ func (m Model) inputView() string {
 		rule = m.styles.ComposerRule.Render(strings.Repeat("-", max(1, m.contentWidth())))
 	}
 
-	prompt := m.styles.Accent.Render(m.glyph("❯", ">"))
-	if m.planDraft {
-		prompt = m.styles.Accent.Render("plan") + " " + prompt
-	}
+	prompt := m.composerPrompt()
 
 	var leftSide string
 	if m.selection.active() && m.selection.input {
@@ -234,7 +231,7 @@ func (m Model) inputView() string {
 
 	statusLine = ansi.Truncate(statusLine, max(1, m.contentWidth()), "…")
 	button := m.sendButtonView()
-	leftWidth := max(10, m.contentWidth()-8)
+	leftWidth := max(10, m.contentWidth()-m.composerPromptWidth()-ansi.StringWidth(button)-1)
 	inputRow := prompt + " " + lipgloss.NewStyle().Width(leftWidth).Render(leftSide) + " " + button
 
 	composerContent := strings.Join([]string{
@@ -243,6 +240,18 @@ func (m Model) inputView() string {
 		m.styles.Status.Render(statusLine),
 	}, "\n")
 	return lipgloss.NewStyle().Width(max(1, m.contentWidth())).Render(composerContent)
+}
+
+func (m Model) composerPrompt() string {
+	prompt := m.styles.Accent.Render(m.glyph("❯", ">"))
+	if m.planDraft {
+		prompt = m.styles.Accent.Render("plan") + " " + prompt
+	}
+	return prompt
+}
+
+func (m Model) composerPromptWidth() int {
+	return ansi.StringWidth(m.composerPrompt()) + 1
 }
 
 func (m Model) mentionComposerView() string {
@@ -291,7 +300,7 @@ func (m Model) nativeComposerCursor() *tea.Cursor {
 	}
 	row := layout.rows[rowIndex]
 	prefix := m.renderComposerRow(layout.projection, row.Start, min(display, row.End))
-	x := ansi.StringWidth(prefix) + 2
+	x := ansi.StringWidth(prefix) + m.composerPromptWidth()
 	y := m.composerTopRow + 1 + rowIndex - layout.scrollRow
 	cursor := m.input.Cursor()
 	if cursor == nil {

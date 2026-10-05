@@ -216,10 +216,12 @@ type chatModel struct {
 
 // activityModel owns the derived run, tool, checklist, and subagent rail.
 type activityModel struct {
-	phase    string
-	activity []activityEvent
-	agents   []api.Agent
-	todos    []api.TodoItem
+	phase        string
+	activity     []activityEvent
+	agents       []api.Agent
+	todos        []api.TodoItem
+	reconnecting bool
+	retryAttempt int
 }
 
 // surfaceState routes the single active overlay and restores its prior focus.
@@ -705,7 +707,7 @@ func (m *Model) layout() {
 	m.width = max(1, m.width)
 	m.height = max(1, m.height)
 	contentWidth := m.contentWidth()
-	m.input.SetWidth(max(1, contentWidth-4))
+	m.input.SetWidth(max(1, contentWidth-m.composerPromptWidth()-2))
 	m.input.SetHeight(min(m.maxComposerRows(), composerRows(m.input)))
 	m.realignComposer()
 	paletteHeight, mentionHeight := 0, 0
@@ -939,15 +941,63 @@ func (m *Model) appendEntry(kind entryKind, content string) {
 	m.rebuildFeed()
 }
 
+func isEphemeralIntent(content string) bool {
+	c := strings.TrimSpace(content)
+	return c == "Thinking…" || c == "Thinking..." || c == "Working…" || c == "Working..." || c == "Queued for execution" || c == "Complete" || strings.HasPrefix(c, "Running ") || strings.HasPrefix(c, "Preparing ")
+}
+
+func (m Model) turnHasOtherActivity(index int) bool {
+	for i := index - 1; i >= 0; i-- {
+		kind := m.entries[i].kind
+		if kind == entryUser || kind == entryCommand {
+			break
+		}
+		if kind == entryThought || kind == entryTool || kind == entryAssistant || kind == entryStreaming {
+			return true
+		}
+	}
+	for i := index + 1; i < len(m.entries); i++ {
+		kind := m.entries[i].kind
+		if kind == entryUser || kind == entryCommand {
+			break
+		}
+		if kind == entryThought || kind == entryTool || kind == entryAssistant || kind == entryStreaming {
+			return true
+		}
+	}
+	return false
+}
+
+func (m Model) hasAssistantHeaderEarlierInTurn(endIndex int) bool {
+	for i := endIndex - 1; i >= 0; i-- {
+		kind := m.entries[i].kind
+		if kind == entryUser || kind == entryCommand {
+			break
+		}
+		if kind == entryThought || kind == entryTool || kind == entryAssistant {
+			return true
+		}
+		if kind == entryStatus && (!isEphemeralIntent(m.entries[i].content) || m.active != nil) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Model) findActiveIntentEntry() int {
 	if m.intentEntry >= 0 && m.intentEntry < len(m.entries) && m.entries[m.intentEntry].kind == entryStatus {
 		return m.intentEntry
 	}
 	for i := len(m.entries) - 1; i >= 0; i-- {
 		if m.entries[i].kind == entryUser {
-			if i+1 < len(m.entries) && m.entries[i+1].kind == entryStatus {
-				m.intentEntry = i + 1
-				return i + 1
+			for j := i + 1; j < len(m.entries); j++ {
+				if m.entries[j].kind == entryUser || m.entries[j].kind == entryCommand {
+					break
+				}
+				if m.entries[j].kind == entryStatus {
+					m.intentEntry = j
+					return j
+				}
 			}
 			break
 		}
@@ -970,7 +1020,36 @@ func (m *Model) setStatus(content string) {
 			m.liveEntry = idx
 			m.noteOutput()
 			m.rebuildFeed()
+			return
 		}
+		if isEphemeralIntent(content) {
+			return
+		}
+		insertAt := len(m.entries)
+		for i := len(m.entries) - 1; i >= 0; i-- {
+			if m.entries[i].kind == entryUser {
+				insertAt = i + 1
+				for j := i + 1; j < len(m.entries); j++ {
+					if m.entries[j].kind == entryThought {
+						insertAt = j + 1
+					} else {
+						break
+					}
+				}
+				break
+			}
+		}
+		newEntry := transcriptEntry{kind: entryStatus, content: content, dirty: true}
+		if insertAt >= len(m.entries) {
+			m.entries = append(m.entries, newEntry)
+			m.intentEntry = len(m.entries) - 1
+		} else {
+			m.entries = append(m.entries[:insertAt], append([]transcriptEntry{newEntry}, m.entries[insertAt:]...)...)
+			m.intentEntry = insertAt
+		}
+		m.liveEntry = m.intentEntry
+		m.noteOutput()
+		m.rebuildFeed()
 		return
 	}
 	if len(m.entries) > 0 && m.entries[len(m.entries)-1].kind == entryStatus {
@@ -1038,16 +1117,17 @@ func (m *Model) clearLiveStatus() {
 		m.liveEntry = -1
 		return
 	}
-	if m.liveEntry == m.intentEntry || (m.active != nil && m.liveEntry == m.findActiveIntentEntry()) {
-		return
-	}
 	index := m.liveEntry
-	m.entries = append(m.entries[:index], m.entries[index+1:]...)
-	if m.streamingEntry > index {
-		m.streamingEntry--
-	}
-	if m.intentEntry > index {
-		m.intentEntry--
+	if isEphemeralIntent(m.entries[index].content) {
+		m.entries = append(m.entries[:index], m.entries[index+1:]...)
+		if m.streamingEntry > index {
+			m.streamingEntry--
+		}
+		if m.intentEntry > index {
+			m.intentEntry--
+		} else if m.intentEntry == index {
+			m.intentEntry = -1
+		}
 	}
 	m.liveEntry = -1
 	m.historyPrefix = ""
@@ -1107,6 +1187,9 @@ func (m *Model) feedWidth() int {
 }
 
 func (m *Model) historyPrefixValid(n, width int) bool {
+	if n <= 1 || m.entries[n-1].kind != entryStreaming {
+		return false
+	}
 	if m.active != nil && m.intentEntry >= 0 && m.intentEntry < n-1 {
 		return false
 	}
@@ -1115,8 +1198,7 @@ func (m *Model) historyPrefixValid(n, width int) bool {
 			return false
 		}
 	}
-	return n > 1 &&
-		m.historyPrefix != "" &&
+	return m.historyPrefix != "" &&
 		m.historyPrefixCount == n-1 &&
 		m.historyPrefixWidth == width
 }
@@ -1130,12 +1212,20 @@ func (m *Model) applyLivePrefix(n, width int) {
 	if n > 1 {
 		prev := m.entries[n-2]
 		curr := m.entries[n-1]
-		if prev.kind == entryTool && curr.kind == entryTool && !prev.expanded && !curr.expanded {
+		if (prev.kind == entryTool && curr.kind == entryTool && !prev.expanded && !curr.expanded) ||
+			(prev.kind == entryThought && curr.kind == entryStatus) ||
+			(prev.kind == entryStatus && curr.kind == entryTool) ||
+			(prev.kind == entryThought && curr.kind == entryTool) {
 			separator = "\n"
 		}
 	}
 	out.WriteString(separator)
-	last := m.renderEntry(n-1, m.entries[n-1])
+	var last string
+	if m.entries[n-1].kind == entryStreaming && m.hasAssistantHeaderEarlierInTurn(n-1) {
+		last = m.renderStreamingBody(m.entries[n-1], width)
+	} else {
+		last = m.renderEntry(n-1, m.entries[n-1])
+	}
 	m.entries[n-1].renderedCache = last
 	m.entries[n-1].renderedWidth = width
 	m.entries[n-1].dirty = false
@@ -1165,6 +1255,8 @@ func (m *Model) rebuildFeed() {
 		text       string
 		start, end int
 		isTool     bool
+		isThought  bool
+		isIntent   bool
 	}
 	blocks := make([]feedBlock, 0, n)
 	batchIndices := make(map[string][]int)
@@ -1177,33 +1269,123 @@ func (m *Model) rebuildFeed() {
 		}
 	}
 
+	currentTurnHasAssistantHeader := false
 	for index := 0; index < n; index++ {
 		entry := m.entries[index]
 		if entry.kind == entryDebug && !m.showDebug {
 			continue
 		}
-		if entry.kind == entryTool && entry.toolBatchID != "" {
-			indices := batchIndices[entry.toolBatchID]
-			if len(indices) > 1 {
+		if entry.kind == entryUser || entry.kind == entryCommand {
+			currentTurnHasAssistantHeader = false
+			rendered := m.renderEntry(index, entry)
+			m.entries[index].renderedCache = rendered
+			m.entries[index].renderedWidth = width
+			m.entries[index].dirty = false
+			blocks = append(blocks, feedBlock{text: rendered, start: index, end: index})
+			continue
+		}
+
+		if entry.kind == entryThought {
+			body := m.renderEntry(index, entry)
+			m.entries[index].renderedCache = body
+			m.entries[index].renderedWidth = width
+			m.entries[index].dirty = false
+			rendered := body
+			if !currentTurnHasAssistantHeader {
+				currentTurnHasAssistantHeader = true
+				rendered = m.styles.AssistantLabel.Render("Supremo") + "\n" + body
+			}
+			blocks = append(blocks, feedBlock{text: rendered, start: index, end: index, isThought: true})
+			continue
+		}
+
+		live := m.active != nil && (index == m.liveEntry || index == m.intentEntry)
+		if entry.kind == entryStatus {
+			if isEphemeralIntent(entry.content) {
+				if !live || m.turnHasOtherActivity(index) {
+					continue
+				}
+				body := m.renderEntry(index, entry)
+				m.entries[index].renderedCache = body
+				m.entries[index].renderedWidth = width
+				m.entries[index].dirty = false
+				rendered := body
+				if !currentTurnHasAssistantHeader {
+					currentTurnHasAssistantHeader = true
+					rendered = m.styles.AssistantLabel.Render("Supremo") + "\n" + body
+				}
+				blocks = append(blocks, feedBlock{text: rendered, start: index, end: index, isIntent: true})
+				continue
+			}
+			body := m.renderEntry(index, entry)
+			m.entries[index].renderedCache = body
+			m.entries[index].renderedWidth = width
+			m.entries[index].dirty = false
+			rendered := body
+			if !currentTurnHasAssistantHeader {
+				currentTurnHasAssistantHeader = true
+				rendered = m.styles.AssistantLabel.Render("Supremo") + "\n" + body
+			}
+			blocks = append(blocks, feedBlock{text: rendered, start: index, end: index, isIntent: true})
+			continue
+		}
+
+		if entry.kind == entryTool {
+			var toolBody string
+			startIdx, endIdx := index, index
+			if entry.toolBatchID != "" && len(batchIndices[entry.toolBatchID]) > 1 {
+				indices := batchIndices[entry.toolBatchID]
 				if indices[0] != index {
 					continue
 				}
-				blocks = append(blocks, feedBlock{text: m.renderToolBatch(indices), start: index, end: indices[len(indices)-1], isTool: true})
-				continue
+				toolBody = m.renderToolBatch(indices)
+				startIdx, endIdx = indices[0], indices[len(indices)-1]
+			} else {
+				toolBody = m.renderSingleToolTree(index)
 			}
+			toolText := toolBody
+			if !currentTurnHasAssistantHeader {
+				currentTurnHasAssistantHeader = true
+				toolText = m.styles.AssistantLabel.Render("Supremo") + "\n" + toolBody
+			}
+			blocks = append(blocks, feedBlock{text: toolText, start: startIdx, end: endIdx, isTool: true})
+			continue
 		}
+
+		if entry.kind == entryAssistant || entry.kind == entryStreaming {
+			var bodyText string
+			if entry.kind == entryAssistant {
+				bodyText = m.renderAssistantBody(index, entry, width)
+			} else {
+				bodyText = m.renderStreamingBody(entry, width)
+			}
+			m.entries[index].renderedCache = bodyText
+			m.entries[index].renderedWidth = width
+			m.entries[index].dirty = false
+			rendered := bodyText
+			if !currentTurnHasAssistantHeader {
+				currentTurnHasAssistantHeader = true
+				rendered = m.styles.AssistantLabel.Render("Supremo") + "\n" + bodyText
+			}
+			blocks = append(blocks, feedBlock{text: rendered, start: index, end: index})
+			continue
+		}
+
 		rendered := m.renderEntry(index, entry)
 		m.entries[index].renderedCache = rendered
 		m.entries[index].renderedWidth = width
 		m.entries[index].dirty = false
-		blocks = append(blocks, feedBlock{text: rendered, start: index, end: index, isTool: entry.kind == entryTool})
+		blocks = append(blocks, feedBlock{text: rendered, start: index, end: index})
 	}
 
 	var sb strings.Builder
 	for i, block := range blocks {
 		if i > 0 {
 			prev := blocks[i-1]
-			if prev.isTool && block.isTool && !m.entries[prev.start].expanded && !m.entries[block.start].expanded {
+			if (prev.isTool && block.isTool && !m.entries[prev.start].expanded && !m.entries[block.start].expanded) ||
+				(prev.isThought && block.isIntent) ||
+				(prev.isIntent && block.isTool) ||
+				(prev.isThought && block.isTool) {
 				sb.WriteString("\n")
 			} else {
 				sb.WriteString("\n\n")
@@ -1324,9 +1506,8 @@ func (m *Model) renderEntry(index int, entry transcriptEntry) string {
 			marker := m.spinner.View()
 			return m.styles.Muted.Width(width).Render("  " + marker + " " + truncate(entry.content, max(20, width-6)))
 		}
-		if entry.toolStatus == "completed" {
-			marker := m.styles.Success.Render(m.glyph("✓", "OK"))
-			return m.styles.Muted.Width(width).Render("  " + marker + " " + truncate(entry.content, max(20, width-6)))
+		if isEphemeralIntent(entry.content) {
+			return ""
 		}
 		if entry.toolStatus == "failed" {
 			marker := m.styles.ToolFailure.Render(m.glyph("✗", "X"))
@@ -1344,32 +1525,18 @@ func (m *Model) renderEntry(index int, entry transcriptEntry) string {
 		return m.RenderDiffEntry(index, entry)
 	case entryAssistant:
 		label := m.styles.AssistantLabel.Render("Supremo")
-		var body string
-		if entry.rendered != "" {
-			body = entry.rendered
-		} else {
-			wrap := min(88, max(20, width-8))
-			if rendered, err := rendering.RenderMarkdownContent(entry.content, width-4, wrap); err == nil && rendered != "" {
-				if index < len(m.entries) {
-					m.entries[index].rendered = rendered
-				}
-				body = rendered
-			} else {
-				body = m.styles.Text.Width(gutterWidth).Render(entry.content)
-			}
-		}
-		return label + "\n" + m.styles.Text.Width(gutterWidth).PaddingLeft(0).Render(body)
+		return label + "\n" + m.renderAssistantBody(index, entry, width)
 	case entryStreaming:
 		label := m.styles.AssistantLabel.Render("Supremo")
-		return label + "\n" + m.styles.Text.Width(gutterWidth).Render(entry.content)
+		return label + "\n" + m.renderStreamingBody(entry, width)
 	case entryThought:
 		marker := m.glyph("·", "-")
 		if live {
 			marker = m.spinner.View()
 		}
 		if entry.expanded {
-			header := m.styles.Muted.Render(marker + " Thinking:")
-			body := m.styles.Muted.PaddingLeft(2).Render(entry.content)
+			header := m.styles.Muted.Render("  " + marker + " Thinking:")
+			body := m.styles.Muted.PaddingLeft(4).Render(entry.content)
 			return header + "\n" + body
 		}
 		summary := "Thought for "
@@ -1378,7 +1545,7 @@ func (m *Model) renderEntry(index int, entry transcriptEntry) string {
 		} else {
 			summary += "a moment"
 		}
-		return m.styles.Muted.Render(fmt.Sprintf("%s %s (ctrl+j to expand)", marker, summary))
+		return m.styles.Muted.Render(fmt.Sprintf("  %s %s (ctrl+j to expand)", marker, summary))
 	case entryError:
 		return m.formatUserError(entry.content, width)
 	case entryDebug:
@@ -1388,6 +1555,26 @@ func (m *Model) renderEntry(index int, entry transcriptEntry) string {
 	default:
 		return m.styles.Text.Width(width).Render(entry.content)
 	}
+}
+
+func (m *Model) renderAssistantBody(index int, entry transcriptEntry, width int) string {
+	gutterWidth := max(1, width-4)
+	if entry.rendered != "" {
+		return m.styles.Text.Width(gutterWidth).PaddingLeft(0).Render(entry.rendered)
+	}
+	wrap := min(88, max(20, width-8))
+	if rendered, err := rendering.RenderMarkdownContent(entry.content, width-4, wrap); err == nil && rendered != "" {
+		if index >= 0 && index < len(m.entries) {
+			m.entries[index].rendered = rendered
+		}
+		return m.styles.Text.Width(gutterWidth).PaddingLeft(0).Render(rendered)
+	}
+	return m.styles.Text.Width(gutterWidth).PaddingLeft(0).Render(entry.content)
+}
+
+func (m Model) renderStreamingBody(entry transcriptEntry, width int) string {
+	gutterWidth := max(1, width-4)
+	return m.styles.Text.Width(gutterWidth).Render(entry.content)
 }
 
 func diffSummary(diff string) string {
@@ -1569,7 +1756,7 @@ func (m *Model) startTask(input string) tea.Cmd {
 	m.lastCompletedIntent = nil
 	cleaned := make([]transcriptEntry, 0, len(m.entries))
 	for _, entry := range m.entries {
-		if entry.kind == entryStatus && entry.toolStatus == "completed" {
+		if entry.kind == entryStatus && isEphemeralIntent(entry.content) {
 			continue
 		}
 		cleaned = append(cleaned, entry)
@@ -1579,10 +1766,10 @@ func (m *Model) startTask(input string) tea.Cmd {
 	for _, warning := range warnings {
 		m.appendEntry(entryStatus, "@ "+warning)
 	}
-	m.appendEntry(entryStatus, "Working...")
-	m.intentEntry = len(m.entries) - 1
+	m.intentEntry = len(m.entries)
 	m.liveEntry = m.intentEntry
-	m.activityText = "Working..."
+	m.activityText = "Thinking…"
+	m.appendEntry(entryStatus, "Thinking…")
 	return tea.Batch(submitPromptCmd(ctx, m.client, m.session.ID, prompt, input, id), m.waitForProvider())
 }
 
@@ -1746,7 +1933,7 @@ func (m Model) conciseToolLabel(tool, status, arguments string) string {
 	case "execute_command":
 		return conciseCommandLabel(toolArgument(arguments, "command"), toolArguments(arguments, "args"), status)
 	default:
-		return "Working…"
+		return strings.ReplaceAll(tool, "_", " ") + "…"
 	}
 }
 

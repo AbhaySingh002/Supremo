@@ -27,7 +27,7 @@ func NewAnthropicProvider(_ context.Context, apiKey, model, endpoint string) (*A
 	if endpoint == "" {
 		endpoint = anthropicEndpoint
 	}
-	return &AnthropicProvider{client: &http.Client{Timeout: 60 * time.Second}, endpoint: endpoint, apiKey: apiKey, model: model}, nil
+	return &AnthropicProvider{client: newHTTPClient(), endpoint: endpoint, apiKey: apiKey, model: model}, nil
 }
 
 func (p *AnthropicProvider) headers() http.Header {

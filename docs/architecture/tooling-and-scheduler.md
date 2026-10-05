@@ -5,7 +5,7 @@ stable, profile-eligible view of that registry. Visibility and permission are se
 a visible schema may be called by the model, but the Tool Manager still enforces
 the runtime policy before side effects occur.
 
-## Tool routing
+## Tool routing and dynamic inventory
 
 At startup, internal/app registers each built-in tool with a ToolMetadata
 record. Metadata declares its family, capabilities, access level, side effect,
@@ -13,11 +13,24 @@ supported modes, approval requirement, inspection behavior, and ParallelSafe
 status. The registry validates this into a ToolDescriptor and builds a
 deterministic catalog.
 
+Tools carry their own self-describing JSON schemas and operational guidelines.
+Rather than hardcoding tool names into static prompt templates, the active tool
+inventory and usage rules are derived dynamically from the registry for each request.
+
 For a request, the context compiler exposes every descriptor allowed by the
 active mode and existing plan/read-only restrictions. The context budget may
 still omit schemas when necessary, and the selected candidates and rejections
 remain recorded in the context manifest. Planning and audit receive only local,
 read-only inspection tools; side-answer requests receive none.
+
+In Plan Mode, `execute_command` uses AST-based inspection validation (`internal/hostexec`
+and `mvdan.cc/sh/v3/syntax`) to permit read-only exploration commands (`grep`, `find`,
+`rg`, `git status/diff/log`, `cat`, `ls`) while strictly forbidding mutations,
+redirections, command substitutions, or interactive pagers.
+
+External research tools include `web_search` (zero-API DuckDuckGo discovery) and
+`web_fetch` (article extraction converted to Markdown via Mozilla Readability).
+Both enforce strict SSRF guards, private IP blocking, and NAT64 IPv6 prefix translation.
 
 The chosen ActiveTools list is both the provider schema list and the
 prompt-scoped execution allowlist. A fabricated or no-longer-visible name is
@@ -73,6 +86,15 @@ On cancellation, the scheduler stops replenishing its pool, drains work that
 already started, and writes causal cancelled results for unstarted calls. A
 lifecycle persistence failure stops new dispatch. A recoverable tool failure
 stops later groups without abandoning already-running safe calls.
+
+## Error resilience and observation encapsulation
+
+To prevent agent turn aborts on recoverable issues (such as transient network
+timeouts, non-existent URLs, or DNS resolution blocks), raw execution errors are
+encapsulated as recoverable tool observation results with structured JSON payloads
+(`success: false`, error details, and recovery hints). This feeds the error back to
+the language model within the normal transcript flow, enabling it to adjust its
+arguments or choose an alternative strategy without failing the user's turn.
 
 ## Related
 

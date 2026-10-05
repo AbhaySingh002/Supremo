@@ -28,11 +28,13 @@ Runtime flags are `--provider`, `--model`, `--endpoint`, and `--api-key`. They a
 | `/clear` | Clear the current conversation |
 | `/reset` | Reset conversation and agent state |
 | `/init` | Record a workspace snapshot and load existing repository instructions |
+| `/trust [status]` | View workspace trust status or prompt for trust |
+| `/trust allow` | Grant permanent trust to the current workspace |
 | `/krypton` | Purge Supremo state for this workspace after typed confirmation |
 | `/session [list\|current\|new [id]\|switch id]` | Open or manage sessions |
 | `/new` | Start a blank session |
 | `/delete-session` | Open the session deletion selector |
-| `/rename-session name` | Rename the current session |
+| `/rename-session name` | Rename the current session (supports quoted names like `"My Project"`) |
 | `/copy` | Copy the last assistant response |
 | `/export [path]` | Export the current session as Markdown |
 | `/diff` | Open the workspace diff viewer |
@@ -65,7 +67,7 @@ Runtime flags are `--provider`, `--model`, `--endpoint`, and `--api-key`. They a
 | --- | --- |
 | `/tools` | List registered tools and effective policies |
 | `/activity` | Show recent tool activity |
-| `/doctor` | Check workspace, provider, and tool health without a model request |
+| `/doctor` or `/debug` | Check workspace, provider, and tool health without a model request |
 | `/context status` | Show current context totals and state |
 | `/context show` | Open the latest context manifest |
 
@@ -116,6 +118,11 @@ Credentials entered through `/auth` are masked and excluded from transcript hist
 | Approval | `a` | Switch the session to auto-approve |
 | Selectors and viewers | Arrows, `Page Up`, `Page Down`, `Home`, `End` | Navigate or scroll |
 | Any overlay | `Escape` | Close it and restore the prior focus |
-| Active run | `Ctrl+C` | Request cancellation |
+Enter `! command` in the composer to run a local host-shell command in the workspace. This is a frontend-local action and is not an agent tool call. Quoted arguments are supported across all slash commands via shell word splitting (e.g., `/rename-session "Phase 2 Refactor"`, `/plan "Implement auth flow"`).
 
-Enter `! command` in the composer to run a local host-shell command in the workspace. This is a frontend-local action and is not an agent tool call.
+## Workspace trust and restricted mode
+
+On startup in an unindexed or new directory, Supremo prompts with a Claude Code-style workspace trust dialog:
+- **Restricted Mode**: Prevents loading untrusted repository instruction files (`SUPREMO.md`, `AGENTS.md`, `CLAUDE.md`) and restricts tool permissions to protect your machine. A `RESTRICTED` badge is displayed in the TUI status bar.
+- **Trusted Mode**: Enables full tool access and automatically indexes workspace instructions.
+- Use `/trust` to view trust status or open the dialog, and `/trust allow` to grant trust permanently. Trust decisions are persisted atomically in `~/.supremo/trust.json`.

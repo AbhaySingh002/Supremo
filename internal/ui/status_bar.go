@@ -28,14 +28,25 @@ func workspaceSummary(branch string, changed int, ready bool, err string) string
 	return "workspace checking"
 }
 
+func formatTokens(n int) string {
+	if n < 1000 {
+		return fmt.Sprintf("%d", n)
+	}
+	if n < 10000 && n%1000 != 0 {
+		return fmt.Sprintf("%.1fk", float64(n)/1000.0)
+	}
+	return fmt.Sprintf("%dk", (n+500)/1000)
+}
+
 // tokenSummary formats used and available context token counts.
 func tokenSummary(inputTokens, outputTokens, contextLimit int) string {
 	used := inputTokens + outputTokens
-	limitStr := "?"
-	if contextLimit > 0 {
-		limitStr = fmt.Sprintf("%dk", contextLimit/1000)
+	usedStr := formatTokens(used)
+	if contextLimit <= 0 {
+		return fmt.Sprintf("%s / ?", usedStr)
 	}
-	return fmt.Sprintf("%dk/%s", used/1000, limitStr)
+	pct := (used*100 + contextLimit/2) / contextLimit
+	return fmt.Sprintf("%s / %s (%d%%)", usedStr, formatTokens(contextLimit), pct)
 }
 
 // approvalModeDescription returns the user-facing explanation for the current approval mode.
@@ -56,23 +67,32 @@ func approvalModeDescription(mode, planStatus string) string {
 
 // HeaderView renders the top status bar adapting gracefully across terminal widths.
 func (m Model) HeaderView() string {
-	parts := []string{
-		m.styles.Title.Render("SUPREMO"),
-	}
+	var leftParts []string
+	leftParts = append(leftParts, m.styles.Title.Render("SUPREMO"))
 
 	if !m.trusted {
-		parts = append(parts, m.styles.Warning.Render("RESTRICTED"))
+		leftParts = append(leftParts, m.styles.Warning.Render("RESTRICTED"))
 	}
 
 	if m.workspace != "" {
-		parts = append(parts, m.styles.Muted.Render(shortenPath(m.workspace)))
+		leftParts = append(leftParts, m.styles.Muted.Render(shortenPath(m.workspace)))
 	}
 
 	model := m.provider
 	if m.modelName != "" {
 		model += " · " + m.modelName
 	}
-	parts = append(parts, m.styles.Muted.Render(model))
+	leftParts = append(leftParts, m.styles.Muted.Render(model))
+
+	var rightParts []string
+	if m.width >= 80 {
+		used := m.inputTokens + m.outputTokens
+		percent := 0.0
+		if m.contextLimit > 0 {
+			percent = min(1.0, max(0.0, float64(used)/float64(m.contextLimit)))
+		}
+		rightParts = append(rightParts, m.tokenBar.ViewAs(percent)+" "+m.styles.Muted.Render(tokenSummary(m.inputTokens, m.outputTokens, m.contextLimit)))
+	}
 
 	mode := "ask changes"
 	switch strings.ToLower(string(m.session.ApprovalMode)) {
@@ -81,35 +101,61 @@ func (m Model) HeaderView() string {
 	case "superman":
 		mode = "auto-approve"
 	}
-	parts = append(parts, m.styles.ApprovalBadge.Render(mode))
+	rightParts = append(rightParts, m.styles.ApprovalBadge.Render(mode))
 
 	if m.active != nil {
-		parts = append(parts, m.styles.Accent.Render(phaseLabel(m.phase)))
-	}
-
-	if m.width >= 80 {
-		used := m.inputTokens + m.outputTokens
-		percent := 0.0
-		if m.contextLimit > 0 {
-			percent = float64(used) / float64(m.contextLimit)
+		label := m.phaseLabel()
+		if label != "" {
+			rightParts = append(rightParts, m.styles.Accent.Render(m.spinner.View()+" "+label))
 		}
-		parts = append(parts, m.tokenBar.ViewAs(percent)+" "+m.styles.Muted.Render(tokenSummary(m.inputTokens, m.outputTokens, m.contextLimit)))
 	}
 
 	if badge := m.PhaseBadge(); badge != "" {
-		parts = append(parts, badge)
+		rightParts = append(rightParts, badge)
 	}
 	if m.width >= 70 && !m.credentialReady {
-		parts = append(parts, m.styles.Error.Render(m.glyph("×", "!")+" key needed"))
+		rightParts = append(rightParts, m.styles.Error.Render(m.glyph("×", "!")+" key needed"))
 	}
 	if m.session.DryRun {
-		parts = append(parts, m.styles.Warning.Render("dry-run"))
+		rightParts = append(rightParts, m.styles.Warning.Render("dry-run"))
 	}
 	if m.debug {
-		parts = append(parts, m.styles.Muted.Render("debug"))
+		rightParts = append(rightParts, m.styles.Muted.Render("debug"))
 	}
-	line := ansi.Truncate(strings.Join(parts, "  "), max(1, m.width-4), "…")
+
+	targetWidth := max(1, m.width-4)
+	leftStr := strings.Join(leftParts, "  ")
+	rightStr := strings.Join(rightParts, "  ")
+
+	var line string
+	if rightStr == "" {
+		line = ansi.Truncate(leftStr, targetWidth, "…")
+	} else {
+		leftWidth := ansi.StringWidth(leftStr)
+		rightWidth := ansi.StringWidth(rightStr)
+		if leftWidth+rightWidth+1 <= targetWidth {
+			gap := strings.Repeat(" ", targetWidth-leftWidth-rightWidth)
+			line = leftStr + gap + rightStr
+		} else if targetWidth > rightWidth+4 {
+			truncatedLeft := ansi.Truncate(leftStr, targetWidth-rightWidth-1, "…")
+			gap := strings.Repeat(" ", max(1, targetWidth-ansi.StringWidth(truncatedLeft)-rightWidth))
+			line = truncatedLeft + gap + rightStr
+		} else {
+			line = ansi.Truncate(leftStr+"  "+rightStr, targetWidth, "…")
+		}
+	}
 	return m.styles.Header.Width(max(1, m.width-2)).Render(line)
+}
+
+// phaseLabel returns the active run phase text, or reconnection state if retrying.
+func (m Model) phaseLabel() string {
+	if m.reconnecting {
+		if m.retryAttempt > 0 {
+			return fmt.Sprintf("Reconnecting… (%d)", m.retryAttempt)
+		}
+		return "Reconnecting…"
+	}
+	return phaseLabel(m.phase)
 }
 
 func shortenPath(p string) string {

@@ -57,9 +57,13 @@ Construction](session-context.md).
 
 Every assistant tool call receives exactly one model-visible tool result,
 including cancellation or restart-repair results. Tool execution is split into
-ordered preparation, bounded safe dispatch, and ordered commit. Hooks can reuse
-or reject calls and can stage the next user-visible Step input, but they cannot
-direct the loop themselves. See [Dynamic Tooling and the Tool
+ordered preparation, bounded safe dispatch, and ordered commit. Recoverable tool
+and transport failures are encapsulated as structured observations (`success: false`
+with diagnostic details and hints), enabling the model to self-correct within the
+turn. Hooks can reuse or reject calls and can stage the next user-visible Step
+input, but they cannot direct the loop themselves. During turn streaming, the parser
+extracts turn progress, goals, and `<status>` indicators to update the live UI
+without polluting durable history. See [Dynamic Tooling and the Tool
 Scheduler](tooling-and-scheduler.md).
 
 ## Session isolation and delegation

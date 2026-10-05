@@ -73,6 +73,7 @@ type Styles struct {
 	ToolVerb              lipgloss.Style
 	ToolTime              lipgloss.Style
 	ApprovalBadge         lipgloss.Style
+	RangeBadge            lipgloss.Style
 }
 
 // NewStyles constructs a new Styles struct from the active theme.
@@ -164,5 +165,6 @@ func NewStyles() Styles {
 		ToolVerb:              base.Foreground(design.Secondary),
 		ToolTime:              base.Foreground(design.TextDim),
 		ApprovalBadge:         base.Foreground(design.Secondary),
+		RangeBadge:            base.Background(design.ElevatedBG).Foreground(design.Secondary).Padding(0, 1),
 	}
 }
