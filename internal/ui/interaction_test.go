@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	zone "github.com/lrstanley/bubblezone"
 
 	"github.com/AbhaySingh002/supremo/internal/api"
@@ -103,20 +104,18 @@ func TestToolDetailsUseOneArtifactAwareOpenPath(t *testing.T) {
 		t.Fatalf("artifact-backed tool did not open: %#v", model.entries[0])
 	}
 
+	// Ctrl+O switches the whole feed to the transcript view without touching
+	// per-row state or the draft, whatever the composer holds.
 	model.entries[0].expanded = false
 	model.entries[0].details = "ok\nexit 0"
-	model.input.Reset()
-	updated, _ = model.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
-	model = updated.(Model)
-	if !model.entries[0].expanded {
-		t.Fatal("Ctrl+O did not open the latest tool from an empty composer")
-	}
-	model.entries[0].expanded = false
 	model.input.SetValue("draft")
 	updated, _ = model.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
 	model = updated.(Model)
-	if model.entries[0].expanded || model.input.Value() != "draft\n" {
-		t.Fatalf("Ctrl+O changed its composing behavior: expanded=%t input=%q", model.entries[0].expanded, model.input.Value())
+	if !model.transcriptMode || model.entries[0].expanded || model.input.Value() != "draft" {
+		t.Fatalf("Ctrl+O did not toggle transcript mode cleanly: transcript=%t expanded=%t input=%q", model.transcriptMode, model.entries[0].expanded, model.input.Value())
+	}
+	if view := ansi.Strip(model.feed.View()); !strings.Contains(view, "exit 0") {
+		t.Fatalf("transcript mode did not show tool details:\n%s", view)
 	}
 }
 

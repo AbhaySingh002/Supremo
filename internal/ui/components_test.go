@@ -420,7 +420,7 @@ func TestComposerShiftEnterExpandsAndScrolls(t *testing.T) {
 	}
 }
 
-func TestComposerBackslashContinuationAndCtrlO(t *testing.T) {
+func TestComposerBackslashContinuationAndCtrlJ(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	model := newTestModel(api.Session{ID: "backslash-test"}, ctx, cancel)
@@ -445,12 +445,12 @@ func TestComposerBackslashContinuationAndCtrlO(t *testing.T) {
 		t.Fatal("expected prompt NOT to submit when backslash continuation is used")
 	}
 
-	// 2. Ctrl+O inserts a newline
-	updated, _ = model.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
+	// 2. Ctrl+J inserts a newline
+	updated, _ = model.Update(tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl})
 	model = updated.(Model)
 
 	if val := model.input.Value(); val != "hello world\n\n" {
-		t.Fatalf("expected newline inserted via Ctrl+O, got %q", val)
+		t.Fatalf("expected newline inserted via Ctrl+J, got %q", val)
 	}
 	if h := model.input.Height(); h != 3 {
 		t.Fatalf("expected composer height 3, got %d", h)

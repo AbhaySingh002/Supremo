@@ -8,7 +8,7 @@ import (
 // ComposerKeyMap defines keybindings for the composer input view.
 type ComposerKeyMap struct {
 	Submit      key.Binding
-	Details     key.Binding
+	Transcript  key.Binding
 	Stop        key.Binding
 	Help        key.Binding
 	Scroll      key.Binding
@@ -22,12 +22,12 @@ type ComposerKeyMap struct {
 }
 
 func (k ComposerKeyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Stop, k.Help}
+	return []key.Binding{k.Stop, k.Transcript, k.Help}
 }
 
 func (k ComposerKeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
-		{k.Scroll, k.Details},
+		{k.Scroll, k.Transcript},
 		{k.Stop, k.Submit},
 		{k.Help, k.Cancel},
 	}
@@ -43,19 +43,19 @@ type FeedKeyMap struct {
 	Bottom     key.Binding
 	Copy       key.Binding
 	Evidence   key.Binding
-	Expand     key.Binding
+	Transcript key.Binding
 	Clear      key.Binding
 	FocusInput key.Binding
 }
 
 func (k FeedKeyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.ScrollUp, k.ScrollDown, k.PgUp, k.PgDown, k.Expand}
+	return []key.Binding{k.ScrollUp, k.ScrollDown, k.PgUp, k.PgDown, k.Transcript}
 }
 
 func (k FeedKeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.ScrollUp, k.ScrollDown, k.PgUp, k.PgDown},
-		{k.Top, k.Bottom, k.Copy, k.Evidence, k.Expand, k.Clear, k.FocusInput},
+		{k.Top, k.Bottom, k.Copy, k.Evidence, k.Transcript, k.Clear, k.FocusInput},
 	}
 }
 
@@ -214,11 +214,11 @@ func newKeyMap() KeyMap {
 	return KeyMap{
 		Composer: ComposerKeyMap{
 			Submit:      key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "send")),
-			Details:     key.NewBinding(key.WithKeys("ctrl+j", "ctrl+o"), key.WithHelp("ctrl+j", "details")),
+			Transcript:  key.NewBinding(key.WithKeys("ctrl+o"), key.WithHelp("ctrl+o", "transcript")),
 			Stop:        key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "stop")),
 			Help:        key.NewBinding(key.WithKeys("f1"), key.WithHelp("F1", "help")),
 			Scroll:      key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑↓", "scroll")),
-			Newline:     key.NewBinding(key.WithKeys("shift+enter", "alt+enter", "ctrl+enter", "cmd+enter", "super+enter", "meta+enter", "opt+enter", "option+enter", "esc+enter", "esc+return", "shift+return", "alt+return", "ctrl+return", "cmd+return", "super+return", "meta+return", "opt+return", "option+return", "ctrl+j", "ctrl+o"), key.WithHelp("ctrl+j / \\+↵", "line")),
+			Newline:     key.NewBinding(key.WithKeys("shift+enter", "alt+enter", "ctrl+enter", "cmd+enter", "super+enter", "meta+enter", "opt+enter", "option+enter", "esc+enter", "esc+return", "shift+return", "alt+return", "ctrl+return", "cmd+return", "super+return", "meta+return", "opt+return", "option+return", "ctrl+j"), key.WithHelp("ctrl+j / \\+↵", "line")),
 			Complete:    key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "complete")),
 			Plans:       key.NewBinding(key.WithKeys("ctrl+p"), key.WithHelp("ctrl+p", "plans")),
 			ToggleMode:  key.NewBinding(key.WithKeys("ctrl+m"), key.WithHelp("ctrl+m", "mode")),
@@ -235,7 +235,7 @@ func newKeyMap() KeyMap {
 			Bottom:     key.NewBinding(key.WithKeys("end"), key.WithHelp("end", "bottom")),
 			Copy:       key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "copy")),
 			Evidence:   key.NewBinding(key.WithKeys("e"), key.WithHelp("e", "evidence")),
-			Expand:     key.NewBinding(key.WithKeys("ctrl+o"), key.WithHelp("ctrl+o", "open")),
+			Transcript: key.NewBinding(key.WithKeys("ctrl+o"), key.WithHelp("ctrl+o", "transcript")),
 			Clear:      key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "back")),
 			FocusInput: key.NewBinding(key.WithKeys("ctrl+n"), key.WithHelp("ctrl+n", "input")),
 		},
