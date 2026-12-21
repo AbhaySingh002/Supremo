@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AbhaySingh002/supremo/internal/parser/models"
 	"github.com/AbhaySingh002/supremo/internal/protocol"
@@ -678,6 +679,9 @@ func TestCompilerIncludesWorkspaceContextForExecution(t *testing.T) {
 	}
 	if !strings.Contains(prompt.System, "Host platform: "+hostPlatformName()) {
 		t.Fatalf("execution prompt omitted host platform: %q", prompt.System)
+	}
+	if !strings.Contains(prompt.System, "Current date: "+time.Now().Format("2006-01-02")) {
+		t.Fatalf("execution prompt omitted current date: %q", prompt.System)
 	}
 
 	manifest, err := compiler.LatestManifest(ctx, "workspace-execution")

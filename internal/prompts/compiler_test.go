@@ -21,6 +21,22 @@ func TestProductionProfilesCompileWithoutResponseEnvelope(t *testing.T) {
 	}
 }
 
+// Models judge dates against their training cutoff unless told to search, so
+// every profile must carry the current-information rule.
+func TestProfilesRequireSearchForCurrentInformation(t *testing.T) {
+	for _, profile := range []protocol.Profile{protocol.Conversational, protocol.Execution} {
+		compiled, err := Compile(profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, required := range []string{"## Current information", "search the web", "never the future"} {
+			if !strings.Contains(compiled.Control, required) {
+				t.Fatalf("%s control missing %q", profile, required)
+			}
+		}
+	}
+}
+
 func TestPlanModePolicyContainsCoreRules(t *testing.T) {
 	for _, required := range []string{"Plan Mode", "ask_user_question", "exit_plan_mode", "Do not implement"} {
 		if !strings.Contains(PlanModePolicy, required) {

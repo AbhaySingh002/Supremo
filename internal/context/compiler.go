@@ -345,6 +345,13 @@ func (c *Compiler) Compile(ctx context.Context, request Request) (*models.Prompt
 	return prepared.Prompt, nil
 }
 
+// currentDateLine gives the model the local calendar date so it does not judge
+// recent events as future from its training cutoff. Day granularity keeps the
+// pinned workspace content stable for prompt caching within a day.
+func currentDateLine(now time.Time) string {
+	return "Current date: " + now.Format("2006-01-02 (Monday)")
+}
+
 func hostPlatformName() string {
 	switch runtime.GOOS {
 	case "darwin":
@@ -507,7 +514,7 @@ func (c *Compiler) candidates(ctx context.Context, request Request, working *Wor
 			add(Candidate{ID: objective.ID, Kind: "objective", Layer: LayerPinned, Content: value.Text, Authority: state.AuthorityUser, Provenance: objective.Provenance, Freshness: FreshCurrent, Pinned: true})
 		}
 	}
-	add(Candidate{ID: "workspace:" + c.store.WorkspaceID(), Kind: "workspace", Layer: LayerPinned, Content: fmt.Sprintf("Workspace identity: %s\nWorkspace root path: %s\nHost platform: %s (%s)", c.store.WorkspaceID(), c.store.Root(), hostPlatformName(), runtime.GOARCH), Authority: state.AuthorityFilesystem, Freshness: FreshCurrent, Pinned: true})
+	add(Candidate{ID: "workspace:" + c.store.WorkspaceID(), Kind: "workspace", Layer: LayerPinned, Content: fmt.Sprintf("Workspace identity: %s\nWorkspace root path: %s\nHost platform: %s (%s)\n%s", c.store.WorkspaceID(), c.store.Root(), hostPlatformName(), runtime.GOARCH, currentDateLine(time.Now())), Authority: state.AuthorityFilesystem, Freshness: FreshCurrent, Pinned: true})
 
 	taskDocuments, err := c.store.Documents(ctx, "task", request.SessionID)
 	if err != nil {

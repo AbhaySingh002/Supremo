@@ -75,7 +75,9 @@ func (t *WebSearch) Name() string { return "web_search" }
 func (t *WebSearch) Capabilities() tools.CapabilitySet { return tools.CapabilityUseNetwork }
 
 func (t *WebSearch) Description() string {
-	return "Searches the web using DuckDuckGo to discover relevant URLs, titles, and snippets for research and documentation."
+	return "Searches the web for news, current events, recent releases, prices, and any fact that may be newer than your training data. " +
+		"Also finds documentation. Returns URLs, titles, and snippets from DuckDuckGo; read a result in full with web_fetch. " +
+		"Search before saying recent information is unavailable, and trust dated results over your memory."
 }
 
 func (t *WebSearch) Schema() any {
