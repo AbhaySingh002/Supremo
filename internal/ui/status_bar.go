@@ -77,32 +77,13 @@ func (m Model) HeaderView() string {
 	if m.workspace != "" {
 		leftParts = append(leftParts, m.styles.Muted.Render(shortenPath(m.workspace)))
 	}
-
-	model := m.provider
-	if m.modelName != "" {
-		model += " · " + m.modelName
+	if info := m.workspaceInfo; info.ready || info.err != "" {
+		leftParts = append(leftParts, m.styles.Muted.Render(workspaceSummary(info.branch, info.changed, info.ready, info.err)))
 	}
-	leftParts = append(leftParts, m.styles.Muted.Render(model))
 
+	// Model, context usage, and approval mode live below the composer and in
+	// the footer; the header carries identity, workspace, and live state.
 	var rightParts []string
-	if m.width >= 80 {
-		used := m.inputTokens + m.outputTokens
-		percent := 0.0
-		if m.contextLimit > 0 {
-			percent = min(1.0, max(0.0, float64(used)/float64(m.contextLimit)))
-		}
-		rightParts = append(rightParts, m.tokenBar.ViewAs(percent)+" "+m.styles.Muted.Render(tokenSummary(m.inputTokens, m.outputTokens, m.contextLimit)))
-	}
-
-	mode := "ask changes"
-	switch strings.ToLower(string(m.session.ApprovalMode)) {
-	case "batman":
-		mode = "ask risky"
-	case "superman":
-		mode = "auto-approve"
-	}
-	rightParts = append(rightParts, m.styles.ApprovalBadge.Render(mode))
-
 	if m.active != nil {
 		label := m.phaseLabel()
 		if label != "" {
@@ -222,8 +203,11 @@ func (m Model) FooterView() string {
 		}
 		return m.styles.Footer.Render(m.help.ShortHelpView(m.keys.PlanQuestion.ShortHelp()))
 	}
+	if m.transcriptMode {
+		return m.footerWithStatus(m.styles.Accent.Render("transcript") + m.styles.Muted.Render("  ·  ctrl+o/esc back · pgup/pgdn scroll"))
+	}
 	if m.active != nil {
-		return m.styles.Footer.Render(m.help.ShortHelpView(m.keys.Streaming.ShortHelp()))
+		return m.footerWithStatus(m.help.ShortHelpView(m.keys.Streaming.ShortHelp()))
 	}
 	if m.planDraft {
 		return m.styles.Footer.Render(m.help.ShortHelpView(m.keys.PlanDraft.ShortHelp()))
@@ -244,8 +228,41 @@ func (m Model) FooterView() string {
 		return m.styles.Footer.Render(pill)
 	}
 
-	help := m.help.ShortHelpView(m.keys.Composer.ShortHelp())
-	return m.styles.Footer.Render(ansi.Truncate(help, max(1, m.width-2), "…"))
+	return m.footerWithStatus(m.help.ShortHelpView(m.keys.Composer.ShortHelp()))
+}
+
+// footerWithStatus puts key hints on the left and the session's model and
+// context usage on the right. The status shrinks before the hints do: model
+// first, then usage, then the hints are truncated.
+func (m Model) footerWithStatus(hints string) string {
+	available := max(1, m.width-m.styles.Footer.GetHorizontalFrameSize())
+	hintsWidth := ansi.StringWidth(hints)
+	for _, status := range m.footerStatusCandidates() {
+		if gap := available - hintsWidth - ansi.StringWidth(status); gap >= 2 {
+			return m.styles.Footer.Render(hints + strings.Repeat(" ", gap) + status)
+		}
+	}
+	return m.styles.Footer.Render(ansi.Truncate(hints, available, m.glyph("…", "...")))
+}
+
+func (m Model) footerStatusCandidates() []string {
+	usage := m.styles.Muted.Render(tokenSummary(m.inputTokens, m.outputTokens, m.contextLimit))
+	if m.width >= 80 {
+		percent := 0.0
+		if m.contextLimit > 0 {
+			used := m.inputTokens + m.outputTokens
+			percent = min(1.0, max(0.0, float64(used)/float64(m.contextLimit)))
+		}
+		usage = m.tokenBar.ViewAs(percent) + " " + usage
+	}
+	model := m.provider
+	if m.modelName != "" {
+		model += " · " + m.modelName
+	}
+	if strings.TrimSpace(model) == "" {
+		return []string{usage}
+	}
+	return []string{m.styles.Muted.Render(model) + "  " + usage, usage}
 }
 
 // ApprovalModeView renders the authorization status indicator line.

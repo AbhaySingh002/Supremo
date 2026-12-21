@@ -386,7 +386,7 @@ func (m Model) renderToolBatch(indices []int) string {
 		return ""
 	}
 	batchID := m.entries[indices[0]].toolBatchID
-	collapsed := m.collapsedToolBatches[batchID]
+	collapsed := m.collapsedToolBatches[batchID] && !m.transcriptMode
 	status := m.ToolStatusBadge(toolBatchStatus(m.entries, indices), false)
 	summary := toolBatchSummary(m.entries, indices)
 
@@ -399,11 +399,7 @@ func (m Model) renderToolBatch(indices []int) string {
 		meta = formatDuration(totalDuration)
 	}
 
-	treeTop := m.styles.Muted.Render(m.glyph("┌", "+"))
-	treeMid := m.styles.Muted.Render(m.glyph("│", "|"))
-	treeBot := m.styles.Muted.Render(m.glyph("└", "+"))
-
-	left := "  " + treeTop + " " + status + " " + m.styles.ToolVerb.Render("Tools ") + "  " + m.styles.Text.Render(summary)
+	left := "  " + status + " " + m.styles.ToolVerb.Render("Tools ") + "  " + m.styles.Text.Render(summary)
 	header := left
 	if meta != "" {
 		leftWidth := ansi.StringWidth(left)
@@ -415,40 +411,43 @@ func (m Model) renderToolBatch(indices []int) string {
 	if collapsed {
 		return header
 	}
-	children := make([]string, 0, len(indices)+1)
+	var children []string
 	for _, index := range indices {
 		raw := m.renderToolEntry(index, m.entries[index], m.active != nil && index == m.liveEntry, false)
-		trimmed := strings.TrimPrefix(raw, "  ")
-		lines := strings.Split(trimmed, "\n")
-		for _, line := range lines {
-			children = append(children, "  "+treeMid+" "+line)
-		}
+		children = append(children, strings.Split(strings.TrimPrefix(raw, "  "), "\n")...)
 	}
-	children = append(children, "  "+treeBot)
-	return header + "\n" + strings.Join(children, "\n")
+	return header + "\n" + m.nestUnder(children)
 }
 
-// renderSingleToolTree formats a single tool execution inside a clean tree bracket.
+// nestUnder hangs rows beneath a parent row with a result connector on the
+// first line, the way a terminal transcript shows output under a command.
+func (m Model) nestUnder(lines []string) string {
+	connector := m.styles.Muted.Render(m.glyph("⎿", "|"))
+	out := make([]string, 0, len(lines))
+	for i, line := range lines {
+		if i == 0 {
+			out = append(out, "  "+connector+" "+line)
+			continue
+		}
+		out = append(out, "    "+line)
+	}
+	return strings.Join(out, "\n")
+}
+
+// renderSingleToolTree formats one tool row with its details nested beneath it.
 func (m Model) renderSingleToolTree(index int) string {
 	entry := m.entries[index]
 	live := m.active != nil && index == m.liveEntry
 	row := m.renderToolEntry(index, entry, live, false)
-	trimmed := strings.TrimPrefix(row, "  ")
-
-	treeTop := m.styles.Muted.Render(m.glyph("┌", "+"))
-	treeBot := m.styles.Muted.Render(m.glyph("└", "+"))
-
-	lines := strings.Split(trimmed, "\n")
+	lines := strings.Split(row, "\n")
 	if len(lines) == 1 {
-		return "  " + treeTop + " " + lines[0] + "\n  " + treeBot
+		return lines[0]
 	}
-	treeMid := m.styles.Muted.Render(m.glyph("│", "|"))
-	out := []string{"  " + treeTop + " " + lines[0]}
+	details := make([]string, 0, len(lines)-1)
 	for _, line := range lines[1:] {
-		out = append(out, "  "+treeMid+" "+line)
+		details = append(details, strings.TrimPrefix(line, "  "))
 	}
-	out = append(out, "  "+treeBot)
-	return strings.Join(out, "\n")
+	return lines[0] + "\n" + m.nestUnder(details)
 }
 
 func (m Model) batchIconTool(indices []int) string {
@@ -628,18 +627,25 @@ func (m Model) renderToolEntry(index int, entry transcriptEntry, live, nested bo
 	if total > maxVisibleToolLines {
 		details += fmt.Sprintf("\n%s lines %d–%d of %d", m.glyph("…", "..."), start+1, end, total)
 	}
-	if entry.expanded && (details != "" || exitCode != "" || runningCommand) {
+	expanded := m.toolExpanded(entry)
+	if expanded && (details != "" || exitCode != "" || runningCommand) {
 		details = zone.Mark(fmt.Sprintf("tool-details-%d", index), m.terminalToolDetails(entry, details, exitCode))
-	} else if !entry.expanded {
+	} else if !expanded {
 		details = ""
 	}
 	if rawDetails == "" && exitCode == "" && !runningCommand {
 		details = ""
 	}
-	if nested && entry.expanded && details != "" {
+	if nested && expanded && details != "" {
 		return header + "\n" + details
 	}
-	return components.ToolView(header, "", details, entry.expanded, "", m.glyph)
+	return components.ToolView(header, "", details, expanded, "", m.glyph)
+}
+
+// toolExpanded reports whether a tool row shows its details: either the
+// reader opened it, or the feed is in transcript mode.
+func (m Model) toolExpanded(entry transcriptEntry) bool {
+	return entry.expanded || m.transcriptMode
 }
 
 func toolHasDetails(entry transcriptEntry, runningCommand bool) bool {

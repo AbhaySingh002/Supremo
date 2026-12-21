@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -62,6 +63,7 @@ type transcriptEntry struct {
 	details       string
 	arguments     string
 	expanded      bool
+	streaming     bool // reasoning still receiving deltas; expanded is the reader's choice
 	detailOffset  int
 	toolCallID    string
 	toolBatchID   string
@@ -210,6 +212,10 @@ type chatModel struct {
 	streamBuffer         string
 	streamTicking        bool
 	streamLastTick       time.Time
+	thoughtBuffer        string
+	thoughtTicking       bool
+	thoughtLastTick      time.Time
+	transcriptMode       bool // ctrl+o: every thought and tool expanded
 	planDraft            bool
 	collapsedToolBatches map[string]bool
 }
@@ -538,7 +544,7 @@ func New(client api.Client, workspace, sessionID string, options Options) Model 
 	input.SetHeight(1)
 	input.SetVirtualCursor(false)
 	input.MaxHeight = 0
-	input.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("shift+enter", "alt+enter", "ctrl+enter", "cmd+enter", "super+enter", "meta+enter", "opt+enter", "option+enter", "esc+enter", "esc+return", "shift+return", "alt+return", "ctrl+return", "cmd+return", "super+return", "meta+return", "opt+return", "option+return", "ctrl+j", "ctrl+o"), key.WithHelp("shift+enter", "newline"))
+	input.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("shift+enter", "alt+enter", "ctrl+enter", "cmd+enter", "super+enter", "meta+enter", "opt+enter", "option+enter", "esc+enter", "esc+return", "shift+return", "alt+return", "ctrl+return", "cmd+return", "super+return", "meta+return", "opt+return", "option+return", "ctrl+j"), key.WithHelp("shift+enter", "newline"))
 	inStyles := input.Styles()
 	inStyles.Focused.Base = styles.ComposerBase
 	inStyles.Focused.Prompt = styles.Accent
@@ -1210,14 +1216,7 @@ func (m *Model) applyLivePrefix(n, width int) {
 	out.WriteString(m.historyPrefix)
 	separator := "\n\n"
 	if n > 1 {
-		prev := m.entries[n-2]
-		curr := m.entries[n-1]
-		if (prev.kind == entryTool && curr.kind == entryTool && !prev.expanded && !curr.expanded) ||
-			(prev.kind == entryThought && curr.kind == entryStatus) ||
-			(prev.kind == entryStatus && curr.kind == entryTool) ||
-			(prev.kind == entryThought && curr.kind == entryTool) {
-			separator = "\n"
-		}
+		separator = m.blockSeparator(m.entries[n-2], m.entries[n-1])
 	}
 	out.WriteString(separator)
 	var last string
@@ -1254,9 +1253,6 @@ func (m *Model) rebuildFeed() {
 	type feedBlock struct {
 		text       string
 		start, end int
-		isTool     bool
-		isThought  bool
-		isIntent   bool
 	}
 	blocks := make([]feedBlock, 0, n)
 	batchIndices := make(map[string][]int)
@@ -1295,7 +1291,7 @@ func (m *Model) rebuildFeed() {
 				currentTurnHasAssistantHeader = true
 				rendered = m.styles.AssistantLabel.Render("Supremo") + "\n" + body
 			}
-			blocks = append(blocks, feedBlock{text: rendered, start: index, end: index, isThought: true})
+			blocks = append(blocks, feedBlock{text: rendered, start: index, end: index})
 			continue
 		}
 
@@ -1314,7 +1310,7 @@ func (m *Model) rebuildFeed() {
 					currentTurnHasAssistantHeader = true
 					rendered = m.styles.AssistantLabel.Render("Supremo") + "\n" + body
 				}
-				blocks = append(blocks, feedBlock{text: rendered, start: index, end: index, isIntent: true})
+				blocks = append(blocks, feedBlock{text: rendered, start: index, end: index})
 				continue
 			}
 			body := m.renderEntry(index, entry)
@@ -1326,7 +1322,7 @@ func (m *Model) rebuildFeed() {
 				currentTurnHasAssistantHeader = true
 				rendered = m.styles.AssistantLabel.Render("Supremo") + "\n" + body
 			}
-			blocks = append(blocks, feedBlock{text: rendered, start: index, end: index, isIntent: true})
+			blocks = append(blocks, feedBlock{text: rendered, start: index, end: index})
 			continue
 		}
 
@@ -1348,7 +1344,7 @@ func (m *Model) rebuildFeed() {
 				currentTurnHasAssistantHeader = true
 				toolText = m.styles.AssistantLabel.Render("Supremo") + "\n" + toolBody
 			}
-			blocks = append(blocks, feedBlock{text: toolText, start: startIdx, end: endIdx, isTool: true})
+			blocks = append(blocks, feedBlock{text: toolText, start: startIdx, end: endIdx})
 			continue
 		}
 
@@ -1379,28 +1375,22 @@ func (m *Model) rebuildFeed() {
 	}
 
 	var sb strings.Builder
+	prefix := ""
 	for i, block := range blocks {
 		if i > 0 {
-			prev := blocks[i-1]
-			if (prev.isTool && block.isTool && !m.entries[prev.start].expanded && !m.entries[block.start].expanded) ||
-				(prev.isThought && block.isIntent) ||
-				(prev.isIntent && block.isTool) ||
-				(prev.isThought && block.isTool) {
-				sb.WriteString("\n")
-			} else {
-				sb.WriteString("\n\n")
+			if i == len(blocks)-1 {
+				// The streaming fast path re-renders only the last block,
+				// so cache everything before it with the same spacing.
+				prefix = sb.String()
 			}
+			sb.WriteString(m.blockSeparator(m.entries[blocks[i-1].start], m.entries[block.start]))
 		}
 		sb.WriteString(block.text)
 	}
 	content := strings.TrimSpace(sb.String())
 
-	parts := make([]string, 0, len(blocks))
-	for _, block := range blocks {
-		parts = append(parts, block.text)
-	}
 	if len(blocks) > 1 && blocks[len(blocks)-1].start == n-1 {
-		m.historyPrefix = strings.Join(parts[:len(parts)-1], "\n\n")
+		m.historyPrefix = prefix
 		m.historyPrefixCount = n - 1
 		m.historyPrefixWidth = width
 	} else if len(blocks) == 1 && blocks[0].start == 0 && blocks[0].end == 0 {
@@ -1417,6 +1407,25 @@ func (m *Model) rebuildFeed() {
 	if pinned {
 		m.feed.GotoBottom()
 	}
+}
+
+// blockSeparator is the transcript's one spacing rule: rows of a turn's
+// activity (reasoning, intent, tool rows) stack on consecutive lines, and a
+// blank line separates everything else. Opened tool rows keep breathing room.
+func (m Model) blockSeparator(prev, curr transcriptEntry) string {
+	activity := func(entry transcriptEntry) bool {
+		switch entry.kind {
+		case entryThought, entryStatus:
+			return true
+		case entryTool:
+			return !m.toolExpanded(entry)
+		}
+		return false
+	}
+	if activity(prev) && activity(curr) {
+		return "\n"
+	}
+	return "\n\n"
 }
 
 func (m *Model) invalidateFeedPrefix() {
@@ -1530,22 +1539,7 @@ func (m *Model) renderEntry(index int, entry transcriptEntry) string {
 		label := m.styles.AssistantLabel.Render("Supremo")
 		return label + "\n" + m.renderStreamingBody(entry, width)
 	case entryThought:
-		marker := m.glyph("·", "-")
-		if live {
-			marker = m.spinner.View()
-		}
-		if entry.expanded {
-			header := m.styles.Muted.Render("  " + marker + " Thinking:")
-			body := m.styles.Muted.PaddingLeft(4).Render(entry.content)
-			return header + "\n" + body
-		}
-		summary := "Thought for "
-		if entry.duration > 0 {
-			summary += fmt.Sprintf("%.1fs", entry.duration.Seconds())
-		} else {
-			summary += "a moment"
-		}
-		return m.styles.Muted.Render(fmt.Sprintf("  %s %s (ctrl+j to expand)", marker, summary))
+		return m.renderThought(index, entry, width)
 	case entryError:
 		return m.formatUserError(entry.content, width)
 	case entryDebug:
@@ -1575,6 +1569,121 @@ func (m *Model) renderAssistantBody(index int, entry transcriptEntry, width int)
 func (m Model) renderStreamingBody(entry transcriptEntry, width int) string {
 	gutterWidth := max(1, width-4)
 	return m.styles.Text.Width(gutterWidth).Render(entry.content)
+}
+
+// thoughtPreviewLines is how many of the newest reasoning lines stay visible
+// while the model is still thinking.
+const thoughtPreviewLines = 3
+
+// renderThought draws reasoning in three states: a live preview (spinner plus
+// the newest wrapped lines), a one-line collapsed summary, and the full body
+// (reader toggle or transcript mode). Every line it returns is bounded by
+// width; the body is never handed to the terminal unwrapped.
+func (m *Model) renderThought(index int, entry transcriptEntry, width int) string {
+	live := entry.streaming && m.active != nil
+	expanded := entry.expanded || m.transcriptMode
+	content := strings.TrimSpace(stripReasoningTags(entry.content))
+	// Two columns of indent plus a two-column rule leave this for text.
+	bodyWidth := max(8, width-6)
+
+	marker := m.styles.Accent.Render(m.glyph("✻", "*"))
+	label := "Thought for " + thoughtDurationLabel(entry)
+	if live {
+		marker = m.spinner.View()
+		label = "Thinking…"
+		if !entry.startTime.IsZero() {
+			label += " " + formatDuration(time.Since(entry.startTime))
+		}
+	}
+	header := "  " + marker + " " + m.styles.Muted.Render(label)
+	if !live && !expanded && !m.transcriptMode && m.isLatestThoughtInTurn(index) {
+		header += m.styles.Muted.Render(" · ctrl+o transcript")
+	}
+	header = ansi.Truncate(header, max(1, width), m.glyph("…", "..."))
+	if content == "" || (!live && !expanded) {
+		return header
+	}
+
+	var lines []string
+	if live {
+		// Streaming text changes every frame; a plain wrap keeps it cheap.
+		lines = strings.Split(ansi.Wrap(plainReasoning(content), bodyWidth, ""), "\n")
+		if !expanded && len(lines) > thoughtPreviewLines {
+			lines = lines[len(lines)-thoughtPreviewLines:]
+		}
+	} else {
+		lines = m.reasoningMarkdownLines(content, bodyWidth)
+	}
+	rule := m.styles.Muted.Render(m.glyph("│", "|"))
+	var out strings.Builder
+	out.WriteString(header)
+	for _, line := range lines {
+		out.WriteString("\n  " + rule + " " + m.styles.Muted.Render(ansi.Truncate(line, bodyWidth, m.glyph("…", "..."))))
+	}
+	return out.String()
+}
+
+// reasoningMarkdownLines renders finished reasoning as markdown for structure
+// (lists, code, paragraphs) and then strips styling, so thinking stays a
+// dim secondary voice instead of competing with the answer's colors.
+func (m *Model) reasoningMarkdownLines(content string, width int) []string {
+	text := ansi.Wrap(plainReasoning(content), width, "")
+	if rendered, err := rendering.RenderMarkdownContent(content, width, width); err == nil && rendered != "" {
+		text = ansi.Strip(rendered)
+	}
+	lines := strings.Split(text, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " ")
+	}
+	for len(lines) > 0 && lines[0] == "" {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
+func (m Model) isLatestThoughtInTurn(index int) bool {
+	for i := index + 1; i < len(m.entries); i++ {
+		switch m.entries[i].kind {
+		case entryUser, entryCommand:
+			return true
+		case entryThought:
+			return false
+		}
+	}
+	return true
+}
+
+func thoughtDurationLabel(entry transcriptEntry) string {
+	if label := formatDuration(entry.duration); label != "" {
+		return label
+	}
+	return "a moment"
+}
+
+var reasoningTagPattern = regexp.MustCompile(`(?i)</?(thought|thinking|status)>`)
+
+// stripReasoningTags removes the XML-style wrappers some models put around
+// reasoning so they never reach the transcript.
+func stripReasoningTags(text string) string {
+	return reasoningTagPattern.ReplaceAllString(text, "")
+}
+
+var markdownEmphasis = strings.NewReplacer("**", "", "__", "", "`", "")
+
+// plainReasoning is the cheap markdown cleanup used for live previews:
+// emphasis markers and heading hashes are dropped, wording is untouched.
+func plainReasoning(text string) string {
+	lines := strings.Split(markdownEmphasis.Replace(text), "\n")
+	for i, line := range lines {
+		trimmed := strings.TrimLeft(line, " ")
+		if strings.HasPrefix(trimmed, "#") {
+			lines[i] = strings.TrimSpace(strings.TrimLeft(trimmed, "#"))
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func diffSummary(diff string) string {
@@ -1627,35 +1736,79 @@ func (m *Model) flushStreaming() {
 	m.updateStreaming(chunk)
 }
 
+// collapseActiveThought ends the streaming reasoning entry, keeping any
+// buffered text, and records how long the model thought.
 func (m *Model) collapseActiveThought() {
-	for i := len(m.entries) - 1; i >= 0; i-- {
-		if m.entries[i].kind == entryThought && m.entries[i].expanded {
-			m.entries[i].expanded = false
-			if !m.entries[i].startTime.IsZero() {
-				m.entries[i].duration = time.Since(m.entries[i].startTime)
-			}
-			m.entries[i].dirty = true
-			break
+	m.flushThought()
+	if i := m.streamingThoughtIndex(); i >= 0 {
+		m.entries[i].streaming = false
+		if !m.entries[i].startTime.IsZero() {
+			m.entries[i].duration = time.Since(m.entries[i].startTime)
 		}
+		m.entries[i].dirty = true
 	}
 }
 
-func (m *Model) appendThoughtChunk(content string) {
-	content = safeText(content)
+// streamingThoughtIndex returns the reasoning entry of the current turn that
+// is still receiving deltas, or -1.
+func (m *Model) streamingThoughtIndex() int {
 	for i := len(m.entries) - 1; i >= 0; i-- {
-		if m.entries[i].kind == entryThought && m.entries[i].expanded {
-			m.entries[i].content += content
+		switch m.entries[i].kind {
+		case entryUser, entryCommand:
+			return -1
+		case entryThought:
+			if m.entries[i].streaming {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// appendThoughtChunk coalesces reasoning deltas into frames the same way
+// appendStreamingChunk does for answer text, so a reasoning burst costs one
+// feed rebuild per tick instead of one per delta.
+func (m *Model) appendThoughtChunk(content string) tea.Cmd {
+	m.thoughtBuffer += content
+	now := time.Now()
+	if m.thoughtLastTick.IsZero() || now.Sub(m.thoughtLastTick) >= 25*time.Millisecond || len(m.thoughtBuffer) > 4096 {
+		m.flushThought()
+		return nil
+	}
+	if !m.thoughtTicking {
+		m.thoughtTicking = true
+		return streamFlushCmd()
+	}
+	return nil
+}
+
+func (m *Model) flushThought() {
+	m.thoughtTicking = false
+	if m.thoughtBuffer == "" {
+		return
+	}
+	content := safeText(m.thoughtBuffer)
+	m.thoughtBuffer = ""
+	m.thoughtLastTick = time.Now()
+	if i := m.streamingThoughtIndex(); i >= 0 {
+		m.entries[i].content += content
+		m.entries[i].dirty = true
+		m.noteOutput()
+		m.rebuildFeed()
+		return
+	}
+	// Only the newest thought of a turn carries the transcript hint, so the
+	// earlier ones must re-render without it.
+	for i := len(m.entries) - 1; i >= 0 && m.entries[i].kind != entryUser && m.entries[i].kind != entryCommand; i-- {
+		if m.entries[i].kind == entryThought {
 			m.entries[i].dirty = true
-			m.noteOutput()
-			m.rebuildFeed()
-			return
 		}
 	}
 	m.entries = append(m.entries, transcriptEntry{
 		kind:      entryThought,
 		content:   content,
 		startTime: time.Now(),
-		expanded:  true,
+		streaming: true,
 		dirty:     true,
 	})
 	m.noteOutput()
@@ -1688,20 +1841,7 @@ func firstLine(text string) string {
 	if i := strings.IndexByte(text, '\n'); i >= 0 {
 		text = text[:i]
 	}
-	text = strings.TrimSpace(text)
-	for _, tag := range []string{"status", "thought", "thinking"} {
-		prefix := "<" + tag + ">"
-		suffix := "</" + tag + ">"
-		lower := strings.ToLower(text)
-		if strings.HasPrefix(lower, prefix) {
-			text = strings.TrimSpace(text[len(prefix):])
-			lower = strings.ToLower(text)
-		}
-		if strings.HasSuffix(lower, suffix) {
-			text = strings.TrimSpace(text[:len(text)-len(suffix)])
-		}
-	}
-	return text
+	return strings.TrimSpace(stripReasoningTags(text))
 }
 
 func (m *Model) updateStreaming(content string) {

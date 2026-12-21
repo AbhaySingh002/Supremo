@@ -188,7 +188,11 @@ func (m Model) welcomeView() string {
 		m.styles.Muted.Render(providerInfo),
 		"",
 		m.styles.Text.Render("Agentic coding in your local workspace"),
-		m.styles.Muted.Render("Enter send  ·  Ctrl+P plan  ·  / commands  ·  F1 help"),
+		m.styles.Muted.Render("Enter send  ·  Ctrl+P plan  ·  Ctrl+O transcript  ·  / commands  ·  F1 help"),
+	}
+	width := max(1, m.contentWidth())
+	for i, line := range lines {
+		lines[i] = ansi.Truncate(line, width, m.glyph("…", "..."))
 	}
 	return strings.Join(lines, "\n")
 }

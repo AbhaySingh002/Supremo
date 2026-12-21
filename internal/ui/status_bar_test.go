@@ -27,11 +27,24 @@ func TestResponsiveHeaderBreakpoints(t *testing.T) {
 		t.Fatalf("expected title in narrow header:\n%s", narrowHeader)
 	}
 
-	// 2. Token metrics (>= 80 cols)
+	// 2. The header carries workspace state; usage moved to the footer.
 	model.width = 80
 	wideHeader := model.HeaderView()
-	if !strings.Contains(wideHeader, "16k / 128k") {
-		t.Fatalf("wide header should include token usage:\n%s", wideHeader)
+	if !strings.Contains(wideHeader, "main · 3 changed") || strings.Contains(wideHeader, "16k / 128k") {
+		t.Fatalf("wide header should show workspace state and no token usage:\n%s", wideHeader)
+	}
+	model.provider, model.modelName = "openai", "gpt-test"
+	model.width = 120
+	footer := model.FooterView()
+	if !strings.Contains(footer, "16k / 128k") || !strings.Contains(footer, "gpt-test") {
+		t.Fatalf("footer should show model and token usage:\n%s", footer)
+	}
+
+	// 3. At narrow widths the model name is dropped before the hints.
+	model.width = 50
+	narrowFooter := model.FooterView()
+	if strings.Contains(narrowFooter, "gpt-test") || !strings.Contains(narrowFooter, "help") {
+		t.Fatalf("narrow footer should keep hints and drop the model:\n%s", narrowFooter)
 	}
 }
 

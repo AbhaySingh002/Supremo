@@ -87,6 +87,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.cancelOrQuit(msg.Terminate)
 	case streamFlushMsg:
 		m.flushStreaming()
+		m.flushThought()
 		return m, nil
 	case terminationDeadlineMsg:
 		if !m.quitWhenIdle {
@@ -233,7 +234,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		for i := range m.entries {
 			liveRow := m.entries[i].kind == entryStatus && (i == m.liveEntry || (m.active != nil && i == m.intentEntry))
 			runningRow := m.entries[i].kind == entryTool && strings.EqualFold(m.entries[i].toolStatus, "running")
-			if liveRow || runningRow {
+			thinkingRow := m.entries[i].kind == entryThought && m.entries[i].streaming
+			if liveRow || runningRow || thinkingRow {
 				m.entries[i].dirty = true
 			}
 		}
@@ -913,6 +915,15 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if key.Matches(msg, m.keys.Composer.Transcript, m.keys.Feed.Transcript) {
+		m.toggleTranscriptMode()
+		return m, nil
+	}
+	if m.transcriptMode && (msg.String() == "esc" || msg.Code == tea.KeyEsc) {
+		// Esc closes the innermost transient view before it stops a run.
+		m.toggleTranscriptMode()
+		return m, nil
+	}
 	if key.Matches(msg, m.keys.Composer.Plans) {
 		newMode := !m.session.PlanModeActive()
 		return m, setPlanModeCmd(m.ctx, m.client, m.session, newMode)
@@ -971,11 +982,6 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			if index := m.latestDetailIndex(); index >= 0 && m.entries[index].kind == entryDiff {
 				return m, m.openDiffInspector(index)
 			}
-			if opened, cmd := m.openLatestToolDetails(); opened {
-				return m, cmd
-			}
-		}
-		if key.Matches(msg, m.keys.Feed.Expand) || msg.String() == "ctrl+j" || msg.String() == "ctrl+o" {
 			if opened, cmd := m.openLatestToolDetails(); opened {
 				return m, cmd
 			}
@@ -1057,11 +1063,6 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.paletteOpen && key.Matches(msg, m.keys.Composer.Submit) && !m.exactCommandInput() {
 		return m.completeSelectedCommand()
 	}
-	if (key.Matches(msg, m.keys.Feed.Expand) || msg.String() == "ctrl+j" || msg.String() == "ctrl+o") && strings.TrimSpace(m.input.Value()) == "" {
-		if opened, cmd := m.openLatestToolDetails(); opened {
-			return m, cmd
-		}
-	}
 	if (msg.String() == "esc" || msg.Code == tea.KeyEsc) && m.active != nil {
 		return m.cancelOrQuit(false)
 	}
@@ -1127,7 +1128,7 @@ func isNewlineKey(msg tea.KeyPressMsg, keys KeyMap, input textarea.Model) bool {
 	case "shift+enter", "alt+enter", "ctrl+enter", "cmd+enter", "super+enter", "meta+enter",
 		"opt+enter", "option+enter", "esc+enter", "esc+return",
 		"shift+return", "alt+return", "ctrl+return", "cmd+return", "super+return", "meta+return",
-		"opt+return", "option+return", "ctrl+j", "ctrl+o", "\n", "\r\n":
+		"opt+return", "option+return", "ctrl+j", "\n", "\r\n":
 		return true
 	}
 	if (msg.Code == tea.KeyEnter || msg.Code == 13 || msg.Code == 10) &&
@@ -1546,6 +1547,10 @@ func (m *Model) applyProgress(event progressEvent) tea.Cmd {
 	if event.Kind != progressStream {
 		m.flushStreaming()
 	}
+	if event.Kind != progressThought {
+		// Keep buffered reasoning ahead of whatever the next event renders.
+		m.flushThought()
+	}
 	switch event.Kind {
 	case progressStream:
 		m.collapseActiveThought()
@@ -1555,8 +1560,7 @@ func (m *Model) applyProgress(event progressEvent) tea.Cmd {
 	case progressThought:
 		m.reconnecting = false
 		m.retryAttempt = 0
-		m.appendThoughtChunk(event.Message)
-		return nil
+		return m.appendThoughtChunk(event.Message)
 	case progressDebug:
 		m.appendEntry(entryDebug, event.Message)
 	case progressActivity:
@@ -1953,6 +1957,25 @@ func (m *Model) openLatestToolDetails() (bool, tea.Cmd) {
 		}
 	}
 	return false, nil
+}
+
+// toggleTranscriptMode switches the feed between the compact view and the
+// detailed transcript, where every thought and tool is expanded. A reader
+// following the tail stays at the bottom; otherwise the offset is kept.
+func (m *Model) toggleTranscriptMode() {
+	following := m.followTail && m.feed.AtBottom()
+	offset := m.feed.YOffset()
+	m.transcriptMode = !m.transcriptMode
+	m.invalidateFeedPrefix()
+	for i := range m.entries {
+		m.entries[i].dirty = true
+	}
+	m.rebuildFeed()
+	if following {
+		m.feed.GotoBottom()
+	} else {
+		m.feed.SetYOffset(offset)
+	}
 }
 
 func (m *Model) toggleLatestTool() bool {

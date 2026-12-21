@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -968,7 +969,7 @@ func TestFullTurnHierarchyWithThoughtsIntentAndTools(t *testing.T) {
 	// 2. Model begins thinking (reasoning deltas stream in)
 	_ = model.applyProgress(progressEvent{Kind: progressThought, Message: "Let me search the codebase for auth routes."})
 	thinkingView := ansi.Strip(zone.Scan(model.feed.View()))
-	if !strings.Contains(thinkingView, "Supremo") || !strings.Contains(thinkingView, "Thinking:") {
+	if !strings.Contains(thinkingView, "Supremo") || !strings.Contains(thinkingView, "Thinking…") || !strings.Contains(thinkingView, "Let me search the codebase") {
 		t.Fatalf("expected Supremo heading with live Thinking block:\n%s", thinkingView)
 	}
 
@@ -989,7 +990,7 @@ func TestFullTurnHierarchyWithThoughtsIntentAndTools(t *testing.T) {
 	if strings.Count(midView, "Supremo") != 1 {
 		t.Fatalf("expected exactly one Supremo label mid-turn, got %d:\n%s", strings.Count(midView, "Supremo"), midView)
 	}
-	if !strings.Contains(midView, "Thought for") || !strings.Contains(midView, "ctrl+j to expand") {
+	if !strings.Contains(midView, "Thought for") || !strings.Contains(midView, "ctrl+o transcript") {
 		t.Fatalf("expected collapsed thought block under Supremo:\n%s", midView)
 	}
 	if !strings.Contains(midView, "Inspecting internal/auth directory for routes...") {
@@ -1043,14 +1044,14 @@ func TestFullTurnHierarchyWithThoughtsIntentAndTools(t *testing.T) {
 		t.Fatalf("intent line lost after snapshot reconciliation:\n%s", reconciledView)
 	}
 
-	// 7. Interactive ctrl+j toggles thought expansion
+	// 7. Opening details on the transcript expands the latest thought
 	opened, _ := model.openLatestToolDetails()
 	if !opened {
 		t.Fatalf("openLatestToolDetails failed to expand thought")
 	}
 	expandedView := ansi.Strip(zone.Scan(model.feed.View()))
-	if !strings.Contains(expandedView, "Thinking:") || !strings.Contains(expandedView, "Let me search the codebase") {
-		t.Fatalf("thought body not visible after ctrl+j toggle:\n%s", expandedView)
+	if !strings.Contains(expandedView, "Thought for") || !strings.Contains(expandedView, "Let me search the codebase") {
+		t.Fatalf("thought body not visible after expanding it:\n%s", expandedView)
 	}
 }
 
@@ -1094,5 +1095,145 @@ func TestComposerPlanModeCursorOffset(t *testing.T) {
 	}
 	if cursorPlanWithText.X != expectedPlanX+len("refactor auth") {
 		t.Fatalf("plan mode cursor with text X = %d, want %d", cursorPlanWithText.X, expectedPlanX+len("refactor auth"))
+	}
+}
+
+func newThinkingTestModel(t *testing.T, width int) Model {
+	t.Helper()
+	model := New(nil, ".", "thinking-test", Options{})
+	model.width, model.height = width, 30
+	model.layout()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	model.ctx = ctx
+	_ = model.startTask("explain the auth flow")
+	return model
+}
+
+func thoughtIndex(t *testing.T, model Model) int {
+	t.Helper()
+	for i, entry := range model.entries {
+		if entry.kind == entryThought {
+			return i
+		}
+	}
+	t.Fatal("no thought entry in transcript")
+	return -1
+}
+
+// assertThoughtWithinWidth checks the renderer's own output, not the
+// viewport, because the viewport soft-wraps and would hide an overflow.
+func assertThoughtWithinWidth(t *testing.T, model *Model, state string) {
+	t.Helper()
+	index := thoughtIndex(t, *model)
+	model.entries[index].dirty = true
+	width := model.contentWidth()
+	for _, line := range strings.Split(ansi.Strip(model.renderEntry(index, model.entries[index])), "\n") {
+		if got := ansi.StringWidth(line); got > width {
+			t.Fatalf("%s thought line is %d cells, wider than %d:\n%q", state, got, width, line)
+		}
+	}
+}
+
+func TestThoughtLinesStayWithinContentWidth(t *testing.T) {
+	model := newThinkingTestModel(t, 60)
+	long := strings.Repeat("the router registers middleware before handlers ", 9) + strings.Repeat("x", 150)
+	_ = model.applyProgress(progressEvent{Kind: progressThought, Message: long})
+	assertThoughtWithinWidth(t, &model, "live")
+
+	index := thoughtIndex(t, model)
+	model.entries[index].expanded = true
+	assertThoughtWithinWidth(t, &model, "live expanded")
+
+	_ = model.applyProgress(progressEvent{Kind: progressStream, Message: "Answer."})
+	assertThoughtWithinWidth(t, &model, "collapsed")
+
+	model.toggleTranscriptMode()
+	assertThoughtWithinWidth(t, &model, "transcript")
+}
+
+func TestFinishedThoughtRendersMarkdownWithoutRawSyntax(t *testing.T) {
+	model := newThinkingTestModel(t, 100)
+	_ = model.applyProgress(progressEvent{Kind: progressThought, Message: "<thought>**Plan**\n\n1. read `routes.go`\n2. check the middleware</thought>"})
+	_ = model.applyProgress(progressEvent{Kind: progressStream, Message: "Done."})
+	model.toggleTranscriptMode()
+
+	view := ansi.Strip(model.feed.View())
+	for _, raw := range []string{"**", "<thought>", "</thought>", "`routes.go`"} {
+		if strings.Contains(view, raw) {
+			t.Fatalf("finished thought leaked raw %q:\n%s", raw, view)
+		}
+	}
+	if !strings.Contains(view, "Plan") || !strings.Contains(view, "routes.go") || !strings.Contains(view, "check the middleware") {
+		t.Fatalf("finished thought lost its text:\n%s", view)
+	}
+}
+
+func TestLiveThoughtPreviewShowsOnlyNewestLines(t *testing.T) {
+	model := newThinkingTestModel(t, 100)
+	var lines []string
+	for i := 1; i <= 20; i++ {
+		lines = append(lines, fmt.Sprintf("step %02d", i))
+	}
+	_ = model.applyProgress(progressEvent{Kind: progressThought, Message: strings.Join(lines, "\n")})
+
+	view := ansi.Strip(model.feed.View())
+	if !strings.Contains(view, "Thinking…") || !strings.Contains(view, "step 18") || !strings.Contains(view, "step 20") {
+		t.Fatalf("live preview should show the newest lines:\n%s", view)
+	}
+	if strings.Contains(view, "step 17") || strings.Contains(view, "step 01") {
+		t.Fatalf("live preview should hide older lines:\n%s", view)
+	}
+
+	_ = model.applyProgress(progressEvent{Kind: progressStream, Message: "Answer."})
+	view = ansi.Strip(model.feed.View())
+	if !strings.Contains(view, "Thought for") || strings.Contains(view, "step 20") {
+		t.Fatalf("finished thought should collapse to one line:\n%s", view)
+	}
+}
+
+func TestThoughtDeltasCoalesceUntilFlush(t *testing.T) {
+	model := newThinkingTestModel(t, 100)
+	_ = model.applyProgress(progressEvent{Kind: progressThought, Message: "first "})
+	// Pin the last flush in the future so every later delta lands inside one
+	// frame regardless of machine speed.
+	model.thoughtLastTick = time.Now().Add(time.Hour)
+	for i := 0; i < 200; i++ {
+		_ = model.applyProgress(progressEvent{Kind: progressThought, Message: "w "})
+	}
+	index := thoughtIndex(t, model)
+	if model.entries[index].content != "first " || model.thoughtBuffer == "" {
+		t.Fatalf("deltas inside one frame should stay buffered: content=%q buffered=%d", model.entries[index].content, len(model.thoughtBuffer))
+	}
+
+	updated, _ := model.Update(streamFlushMsg{})
+	model = updated.(Model)
+	want := "first " + strings.Repeat("w ", 200)
+	if got := model.entries[thoughtIndex(t, model)].content; got != want || model.thoughtBuffer != "" {
+		t.Fatalf("flush lost reasoning text: got %d bytes, want %d", len(got), len(want))
+	}
+}
+
+func TestCtrlOTranscriptModeExpandsAndEscReturns(t *testing.T) {
+	model := newThinkingTestModel(t, 100)
+	_ = model.applyProgress(progressEvent{Kind: progressThought, Message: "check the handlers first"})
+	_ = model.applyProgress(progressEvent{Kind: progressStream, Message: "Answer."})
+	if view := ansi.Strip(model.feed.View()); strings.Contains(view, "check the handlers first") {
+		t.Fatalf("compact view should collapse the thought:\n%s", view)
+	}
+
+	updated, _ := model.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
+	model = updated.(Model)
+	if !model.transcriptMode || !strings.Contains(ansi.Strip(model.feed.View()), "check the handlers first") {
+		t.Fatalf("ctrl+o should open the transcript with the thought expanded:\n%s", ansi.Strip(model.feed.View()))
+	}
+	if footer := ansi.Strip(model.FooterView()); !strings.Contains(footer, "transcript") {
+		t.Fatalf("transcript footer missing:\n%s", footer)
+	}
+
+	updated, _ = model.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	model = updated.(Model)
+	if model.transcriptMode || model.active == nil {
+		t.Fatalf("esc should leave transcript mode without stopping the run: transcript=%t active=%t", model.transcriptMode, model.active != nil)
 	}
 }
