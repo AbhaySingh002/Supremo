@@ -41,6 +41,7 @@ one-shot CLI -> app.AgentAPI -------------------------------┤
 | `internal/hostexec` | Shell parsing, AST-based inspection validation, shell quoting, and command word splitting |
 | `internal/parser` | Turn progress, `<status>` tag extraction, and structured model response parsing |
 | `internal/capabilities` | Plan guards, observation reuse, and repeat-call feedback |
+| `internal/selfupdate` | `supremo update`: latest-release lookup, checksum verification, and in-place binary replacement |
 | `internal/ui` | Bubble Tea frontend state, API intents, rendering, selectors, and local terminal actions |
 
 ## Scenario paths

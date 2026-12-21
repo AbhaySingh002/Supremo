@@ -15,8 +15,12 @@ This reference covers the command-line interface (CLI), interactive slash comman
 | `supremo --plan --prompt "objective"` | Research and save a plan without executing it |
 | `supremo --approve --prompt "task"` | Permit mutating tools during a one-shot run |
 | `supremo serve --listen 127.0.0.1:0` | Start the authenticated loopback API server |
+| `supremo update` or `supremo --update` | Install the latest release over the current binary |
+| `supremo update --check` | Report whether a newer release exists without installing it |
 | `supremo --version` or `supremo version` | Print the version |
 | `supremo --help` | Print CLI usage |
+
+`update` downloads the latest published GitHub release for your platform, verifies it against the release's `checksums.txt`, and runs the new binary's `--version` before replacing the current one; any failure leaves the current binary in place. It works only for release builds (installed with the install script or a release archive). Builds from source or `go install` report a development version and must be updated the same way they were installed.
 
 Runtime flags are `--provider`, `--model`, `--endpoint`, and `--api-key`. They apply only to the current process. `serve` also accepts these flags plus `--listen` and `--debug`.
 
