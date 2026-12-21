@@ -29,7 +29,7 @@ go.work.sum
 
 # Editor/IDE
 .idea/
-.agents/
+# .agents/
 skills-lock.json
 .vscode/
 
@@ -44,3 +44,7 @@ skills-lock.json
 # zcode
 .zcode/
 .zcodeignore
+.gemini
+app.go
+PROJECT_EXPLANATION.md
+PROJECT_EXPLANATION.pdf
