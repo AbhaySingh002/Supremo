@@ -14,21 +14,34 @@ import (
 )
 
 func TestRealContextBuilderRequiresCompiler(t *testing.T) {
-	if _, err := NewRealContextBuilder(tools.NewRegistry(), nil, nil, true); err == nil {
+	if _, err := NewRealContextBuilder(tools.NewRegistry(), nil, nil, true, ""); err == nil {
 		t.Fatal("accepted an absent Context Compiler V2")
 	}
 }
 
-func TestLoadProjectInstructionsPrefersSupremoFile(t *testing.T) {
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("agents instructions"), 0600); err != nil {
+// Every instruction file is loaded, labelled with its source, without
+// duplicates; repository files require trust, the user's own file does not.
+func TestLoadProjectInstructionsCombinesSources(t *testing.T) {
+	root, home := t.TempDir(), t.TempDir()
+	for name, content := range map[string]string{"SUPREMO.md": "supremo rules", "AGENTS.md": "agents rules", "CLAUDE.md": "agents rules"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(home, "SUPREMO.md"), []byte("personal rules"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "SUPREMO.md"), []byte("supremo instructions"), 0600); err != nil {
-		t.Fatal(err)
+	got := loadProjectInstructions(root, home, true)
+	for _, want := range []string{"personal rules", "From SUPREMO.md:\nsupremo rules", "From AGENTS.md:\nagents rules"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("instructions missing %q:\n%s", want, got)
+		}
 	}
-	if got := loadProjectInstructions(root); got != "supremo instructions" {
-		t.Fatalf("unexpected instructions: %q", got)
+	if strings.Count(got, "agents rules") != 1 || strings.Contains(got, "From CLAUDE.md") {
+		t.Fatalf("duplicate content must be loaded once:\n%s", got)
+	}
+	if untrusted := loadProjectInstructions(root, home, false); untrusted != "From your personal instructions ("+filepath.Join(home, "SUPREMO.md")+"):\npersonal rules" {
+		t.Fatalf("untrusted workspace must load only the personal file: %q", untrusted)
 	}
 }
 
@@ -96,5 +109,17 @@ func TestStepContextMakesPlanModeResearchOnly(t *testing.T) {
 	}
 	if !tools.IsResearchOnly(agent.stepContext(ctx, session)) {
 		t.Fatal("plan step context is not research-only")
+	}
+}
+
+func TestTodoReminderMarksStatus(t *testing.T) {
+	got := renderTodoReminder([]TodoItem{{Content: "read code", Status: TodoCompleted}, {Content: "fix bug", Status: TodoInProgress}, {Content: "add test", Status: TodoPending}})
+	for _, want := range []string{"- [x] read code", "- [~] fix bug", "- [ ] add test"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("todo reminder missing %q:\n%s", want, got)
+		}
+	}
+	if renderTodoReminder(nil) != "" {
+		t.Fatal("no todos means no reminder section")
 	}
 }

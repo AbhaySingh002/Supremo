@@ -342,6 +342,8 @@ type Usage struct {
 	TotalCredits  *float64 `json:"total_credits,omitempty"`
 	CreditsUsed   *float64 `json:"credits_used,omitempty"`
 	CreditsRemain *float64 `json:"credits_remaining,omitempty"`
+	// CacheReadTokens is the part of InputTokens served from the prompt cache.
+	CacheReadTokens int `json:"cache_read_tokens,omitempty"`
 }
 
 type Tool struct {

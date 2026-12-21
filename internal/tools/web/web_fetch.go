@@ -91,7 +91,9 @@ func (t *WebFetch) Name() string { return "web_fetch" }
 func (t *WebFetch) Capabilities() tools.CapabilitySet { return tools.CapabilityUseNetwork }
 
 func (t *WebFetch) Description() string {
-	return "Fetches a web page by URL and converts it to readable Markdown."
+	return "Fetches a public web page by URL and returns its main content as Markdown. " +
+		"Use it to read documentation, issues, or articles, for example a URL found with web_search. " +
+		"Private network addresses and responses over 5 MiB are refused; long pages are shortened in the result."
 }
 
 func (t *WebFetch) Schema() any {

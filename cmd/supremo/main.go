@@ -90,6 +90,7 @@ func main() {
 		if err := runOneShot(application, session, options); err != nil {
 			fmt.Fprintln(os.Stderr, "Supremo:", err)
 			logging.Error("One-shot run error: %v", err)
+			_ = application.Close() // os.Exit skips the deferred Close
 			os.Exit(1)
 		}
 		logging.Info("One-shot prompt completed successfully")
@@ -252,6 +253,9 @@ func applyEnvironmentOverrides(options *cliOptions) {
 }
 
 func runOneShot(application *app.App, session *agent.Session, options cliOptions) error {
+	// Ctrl+C or SIGTERM cancels the run, which stops its child processes.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	// One-shot runs never wait on an invisible confirmation. Without --approve,
 	// reads may proceed but every mutating tool is reported as a dry run.
 	// Untrusted workspaces keep the safe default approval mode: the session is
@@ -262,11 +266,11 @@ func runOneShot(application *app.App, session *agent.Session, options cliOptions
 	}
 	session.DryRun = !options.approve
 	if options.plan {
-		if err := application.Agent.SetPlanMode(context.Background(), session, true); err != nil {
+		if err := application.Agent.SetPlanMode(ctx, session, true); err != nil {
 			return err
 		}
 	}
-	response, err := application.Agent.Run(context.Background(), session, options.prompt)
+	response, err := application.Agent.Run(ctx, session, options.prompt)
 	if err != nil {
 		return err
 	}

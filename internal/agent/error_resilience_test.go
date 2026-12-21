@@ -71,13 +71,9 @@ func TestToolErrorResilience_EncapsulatesFailureAsRecoverableObservation(t *test
 		t.Fatalf("call ID = %q, want call_web_search_fail", res.CallID)
 	}
 
-	// Verify the observation contains structured JSON for the model context
-	var payload map[string]any
-	if err := json.Unmarshal([]byte(res.Output), &payload); err != nil {
-		t.Fatalf("expected output to be valid JSON payload for model, got: %s (err: %v)", res.Output, err)
-	}
-	if payload["success"] != false {
-		t.Fatalf("expected payload success=false, got: %#v", payload["success"])
+	// The model sees a plain-text error it can act on.
+	if !strings.HasPrefix(res.Output, "Error: ") {
+		t.Fatalf("expected the observation to lead with the error, got: %s", res.Output)
 	}
 	if !strings.Contains(res.Output, "destination resolves to a non-public IP address") {
 		t.Fatalf("expected observation output to mention the failure reason, got: %s", res.Output)

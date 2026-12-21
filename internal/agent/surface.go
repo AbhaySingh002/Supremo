@@ -96,16 +96,12 @@ func appendAndApplySessionEvent(ctx context.Context, store state.EventStore, ses
 	return session.applyEvent(event)
 }
 
-func loadSessionEvents(ctx context.Context, store state.EventStore, sessionID string) ([]SessionEvent, error) {
-	return sessionlog.Load(ctx, store, sessionID)
-}
-
 // AttachSurface rebuilds the model-visible surface from durable session events.
 func (s *Session) AttachSurface(ctx context.Context, store state.EventStore) error {
 	if s == nil {
 		return fmt.Errorf("session is required")
 	}
-	events, err := loadSessionEvents(ctx, store, s.ID)
+	events, pulled, err := sessionlog.LoadSince(ctx, store, s.ID, 0)
 	if err != nil {
 		return err
 	}
@@ -116,6 +112,7 @@ func (s *Session) AttachSurface(ctx context.Context, store state.EventStore) err
 	s.events = replay.Events
 	s.surface = replay.Surface
 	s.replay = replay
+	s.pulledStoreSeq = pulled
 	atomic.StoreUint32(&s.planModeActive, boolUint32(replay.PlanModeActive))
 	s.derived = nil
 	s.derivedNodes = 0
@@ -138,12 +135,10 @@ func (s *Session) applyEvent(event SessionEvent) error {
 		return err
 	}
 	s.events = append(s.events, event)
-	replay, err := sessionlog.Replay(s.events)
-	if err != nil {
+	if err := s.replay.Apply(event); err != nil {
 		return err
 	}
-	s.replay = replay
-	atomic.StoreUint32(&s.planModeActive, boolUint32(replay.PlanModeActive))
+	atomic.StoreUint32(&s.planModeActive, boolUint32(s.replay.PlanModeActive))
 	return nil
 }
 
@@ -159,7 +154,9 @@ func (s *Session) PullSurface(ctx context.Context, store state.EventStore) error
 	if s == nil {
 		return fmt.Errorf("session is required")
 	}
-	events, err := loadSessionEvents(ctx, store, s.ID)
+	// Decode only events stored since the last pull; syncing after every
+	// harness event must not re-read the whole session log.
+	events, pulled, err := sessionlog.LoadSince(ctx, store, s.ID, s.pulledStoreSeq)
 	if err != nil {
 		return err
 	}
@@ -172,6 +169,7 @@ func (s *Session) PullSurface(ctx context.Context, store state.EventStore) error
 			return err
 		}
 	}
+	s.pulledStoreSeq = pulled
 	s.surfaceReady = true
 	return nil
 }

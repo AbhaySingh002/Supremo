@@ -17,6 +17,26 @@ type TodoItem struct {
 	Status  TodoStatus `json:"status"`
 }
 
+// renderTodoReminder formats the checklist for the per-step reminder.
+func renderTodoReminder(todos []TodoItem) string {
+	if len(todos) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("# todos (your checklist; keep it current with the todo tool)")
+	for _, todo := range todos {
+		mark := " "
+		switch todo.Status {
+		case TodoCompleted:
+			mark = "x"
+		case TodoInProgress:
+			mark = "~"
+		}
+		b.WriteString("\n- [" + mark + "] " + todo.Content)
+	}
+	return b.String()
+}
+
 // CurrentTodos returns the active standing TODO checklist for the session.
 func (s *Session) CurrentTodos() []TodoItem {
 	if s == nil {

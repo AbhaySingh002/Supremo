@@ -8,7 +8,7 @@ session-local mutable pieces on demand.
 cmd/supremo
 → app.NewWithRuntimeOverrides
   → persistent workspace trust store (security.TrustStore)
-  → In-memory state store and temporary artifact manager
+  → workspace state store, journaled to <data dir>/workspaces/<id>/ and replayed on start
   → provider registry and provider manager
   → dynamic tool registry, question service, interaction broker
   → durable transcript and context compiler

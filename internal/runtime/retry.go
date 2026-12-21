@@ -28,6 +28,9 @@ type RetryPolicy interface {
 	Decide(event RetryEvent, prompt *models.Prompt) RetryDecision
 }
 
+// maxRetryAfter caps how long a provider's Retry-After header can delay a retry.
+const maxRetryAfter = 2 * time.Minute
+
 // DefaultRetryPolicy implements canonical retry backoff and Retry-After parsing.
 type DefaultRetryPolicy struct {
 	Delays []time.Duration
@@ -72,7 +75,9 @@ func (p *DefaultRetryPolicy) Decide(event RetryEvent, prompt *models.Prompt) Ret
 	delay := delays[event.Attempt]
 	var failure *providers.ProviderFailure
 	if errors.As(event.Err, &failure) && failure.RetryAfter > 0 {
-		delay = failure.RetryAfter
+		// Honour Retry-After, but never park a run for longer than this; a
+		// header of an hour would otherwise look like a hang.
+		delay = min(failure.RetryAfter, maxRetryAfter)
 	}
 
 	return RetryDecision{

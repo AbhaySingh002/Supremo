@@ -17,3 +17,11 @@ func TestDefaultRetryPolicyRetriesOnlyTransientFailures(t *testing.T) {
 		t.Fatalf("empty model response must not trigger repair: %#v", got)
 	}
 }
+
+func TestRetryAfterIsCapped(t *testing.T) {
+	policy := NewDefaultRetryPolicy()
+	got := policy.Decide(RetryEvent{Err: &providers.ProviderFailure{Code: providers.FailureRateLimit, RetryAfter: time.Hour}, RetriesEnabled: true}, &models.Prompt{})
+	if !got.ShouldRetry || got.Delay != maxRetryAfter {
+		t.Fatalf("delay = %v, want the %v cap", got.Delay, maxRetryAfter)
+	}
+}

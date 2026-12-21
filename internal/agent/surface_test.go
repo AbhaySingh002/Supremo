@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/AbhaySingh002/supremo/internal/parser/models"
+	"github.com/AbhaySingh002/supremo/internal/sessionlog"
 	"github.com/AbhaySingh002/supremo/internal/state"
 )
 
@@ -210,7 +211,7 @@ func TestSurfaceReplayMatchesLive(t *testing.T) {
 	}
 	// v1 session envelopes used untyped payloads. They remain readable even
 	// though every new runtime record is written through the v2 contract.
-	prior, err := loadSessionEvents(ctx, store, "chat")
+	prior, err := sessionlog.Load(ctx, store, "chat")
 	if err != nil {
 		t.Fatal(err)
 	}

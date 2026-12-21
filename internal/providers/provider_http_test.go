@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AbhaySingh002/supremo/internal/parser/models"
 	"github.com/OpenRouterTeam/go-sdk/models/sdkerrors"
@@ -838,14 +839,14 @@ func TestAnthropicProviderUsesMessagesAPI(t *testing.T) {
 		case "/messages":
 			var request struct {
 				Messages []struct {
-					Role    string `json:"role"`
-					Content string `json:"content"`
+					Role    string          `json:"role"`
+					Content json.RawMessage `json:"content"`
 				} `json:"messages"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 				t.Fatal(err)
 			}
-			if len(request.Messages) != 3 || request.Messages[2].Role != "user" || request.Messages[2].Content != continuationInstruction {
+			if len(request.Messages) != 3 || request.Messages[2].Role != "user" || anthropicText(t, request.Messages[2].Content) != continuationInstruction {
 				t.Errorf("messages = %#v", request.Messages)
 			}
 			fmt.Fprint(w, `{"content":[{"type":"text","text":"done"},{"type":"text","text":" now"}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":2}}`)
@@ -967,5 +968,173 @@ func TestAssistantContentAndToolCallsSurviveHistoryMapping(t *testing.T) {
 	geminiContents, _ := geminiRequest(prompt, "gemini-2.5-pro")
 	if len(geminiContents) != 2 || len(geminiContents[0].Parts) < 2 {
 		t.Fatalf("expected Gemini Content to contain text part and function call part, got %#v", geminiContents)
+	}
+}
+
+// anthropicText returns the text of a message whose content is either a string
+// or a list of text blocks.
+func anthropicText(t *testing.T, raw json.RawMessage) string {
+	t.Helper()
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var blocks []struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(raw, &blocks); err != nil {
+		t.Fatalf("content %s: %v", raw, err)
+	}
+	var out strings.Builder
+	for _, block := range blocks {
+		out.WriteString(block.Text)
+	}
+	return out.String()
+}
+
+func TestAnthropicRequestCachesStablePrefixAndGroupsToolResults(t *testing.T) {
+	provider := &AnthropicProvider{model: "claude-test"}
+	req := provider.buildRequest(&models.Prompt{
+		System: "system rules",
+		ToolDefinitions: []models.ToolDefinition{
+			{Name: "read_file", InputSchema: json.RawMessage(`{"type":"object"}`)},
+			{Name: "grep", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		},
+		Messages: []models.Message{
+			{Role: models.RoleUser, Content: "inspect"},
+			{Role: models.RoleAssistant, ToolCalls: []models.ToolCall{
+				{ID: "a", Name: "read_file", Arguments: json.RawMessage(`{}`)},
+				{ID: "b", Name: "grep", Arguments: json.RawMessage(`{}`)},
+			}},
+			{Role: models.RoleTool, ToolCallID: "a", ToolName: "read_file", Content: "file"},
+			{Role: models.RoleTool, ToolCallID: "b", ToolName: "grep", Content: "no such pattern", IsError: true},
+		},
+	}, false)
+	data, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		System   []map[string]any `json:"system"`
+		Tools    []map[string]any `json:"tools"`
+		Messages []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		t.Fatalf("%s: %v", data, err)
+	}
+	if len(wire.System) != 1 || wire.System[0]["cache_control"] == nil {
+		t.Fatalf("system is not a cached block: %s", data)
+	}
+	if wire.Tools[0]["cache_control"] != nil || wire.Tools[1]["cache_control"] == nil {
+		t.Fatalf("only the last tool should carry the breakpoint: %s", data)
+	}
+	if len(wire.Messages) != 3 {
+		t.Fatalf("want user, assistant, and one grouped tool-result message; got %s", data)
+	}
+	var results []map[string]any
+	if err := json.Unmarshal(wire.Messages[2].Content, &results); err != nil {
+		t.Fatalf("tool results: %v", err)
+	}
+	if wire.Messages[2].Role != "user" || len(results) != 2 || results[0]["tool_use_id"] != "a" || results[1]["tool_use_id"] != "b" {
+		t.Fatalf("tool results are not grouped in order: %s", data)
+	}
+	if results[0]["is_error"] != nil || results[1]["is_error"] != true {
+		t.Fatalf("is_error marks only the failed call: %s", data)
+	}
+	if results[0]["cache_control"] != nil || results[1]["cache_control"] == nil {
+		t.Fatalf("the moving breakpoint belongs on the newest block: %s", data)
+	}
+}
+
+func TestAnthropicUsageCountsCachedPromptTokens(t *testing.T) {
+	usage := anthropicUsage{InputTokens: 50, OutputTokens: 7, CacheReadInputTokens: 9000, CacheCreationInputTokens: 400}.usage()
+	if usage.InputTokens != 9450 || usage.CacheReadTokens != 9000 || usage.CacheWriteTokens != 400 || usage.OutputTokens != 7 {
+		t.Fatalf("usage = %+v; the prompt size must include cached tokens", usage)
+	}
+}
+
+// The per-step reminder follows the cache breakpoint for Anthropic, so the
+// cached prefix is the conversation alone.
+func TestAnthropicReminderFollowsCacheBreakpoint(t *testing.T) {
+	provider := &AnthropicProvider{model: "claude-test"}
+	req := provider.buildRequest(&models.Prompt{
+		System:   "system",
+		Reminder: "objective: fix the bug",
+		Messages: []models.Message{
+			{Role: models.RoleUser, Content: "inspect"},
+			{Role: models.RoleAssistant, ToolCalls: []models.ToolCall{{ID: "a", Name: "read_file", Arguments: json.RawMessage(`{}`)}}},
+			{Role: models.RoleTool, ToolCallID: "a", Content: "file"},
+		},
+	}, false)
+	last := req.Messages[len(req.Messages)-1]
+	blocks, ok := last.Content.([]map[string]any)
+	if !ok || last.Role != "user" || len(blocks) != 2 {
+		t.Fatalf("want tool result then reminder in one user message, got %#v", last)
+	}
+	if blocks[0]["type"] != "tool_result" || blocks[0]["cache_control"] == nil {
+		t.Fatalf("the breakpoint belongs on the last conversation block: %#v", blocks[0])
+	}
+	if blocks[1]["cache_control"] != nil || !strings.Contains(blocks[1]["text"].(string), "<system-reminder>") {
+		t.Fatalf("the reminder must follow the breakpoint uncached: %#v", blocks[1])
+	}
+}
+
+// Other providers receive the reminder on the final message without adding
+// a user turn after tool results.
+func TestProviderMessagesAttachReminderToFinalMessage(t *testing.T) {
+	messages := providerMessages(&models.Prompt{
+		Reminder: "objective: fix the bug",
+		Messages: []models.Message{
+			{Role: models.RoleUser, Content: "inspect"},
+			{Role: models.RoleTool, ToolCallID: "a", Content: "file"},
+		},
+	})
+	if len(messages) != 2 || messages[1].Role != models.RoleTool || !strings.HasSuffix(messages[1].Content, "</system-reminder>") {
+		t.Fatalf("reminder placement = %#v", messages)
+	}
+	original := []models.Message{{Role: models.RoleUser, Content: "inspect"}}
+	_ = providerMessages(&models.Prompt{Reminder: "x", Messages: original})
+	if original[0].Content != "inspect" {
+		t.Fatal("attaching the reminder must not modify the stored history")
+	}
+}
+
+// A stream that goes silent after its headers fails as a transient timeout
+// instead of hanging the run.
+func TestStreamStallFailsAsTransientTimeout(t *testing.T) {
+	previous := streamIdleTimeout
+	streamIdleTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { streamIdleTimeout = previous })
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1}}}\n\n")
+		w.(http.Flusher).Flush()
+		select { // then say nothing
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+	provider, err := NewAnthropicProvider(context.Background(), "test-key", "claude-test", server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- provider.Stream(context.Background(), &models.Prompt{Messages: []models.Message{{Role: models.RoleUser, Content: "hi"}}}, nil)
+	}()
+	select {
+	case err := <-done:
+		var failure *ProviderFailure
+		if !errors.As(err, &failure) || failure.Code != FailureTimeout || !IsTransient(err) {
+			t.Fatalf("stalled stream err = %v, want a transient TIMEOUT failure", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("stalled stream hung")
 	}
 }

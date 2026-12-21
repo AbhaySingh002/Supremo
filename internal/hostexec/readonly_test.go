@@ -1,0 +1,138 @@
+package hostexec
+
+import "testing"
+
+func TestValidateReadOnlyCommandAllowsInspection(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cmd  string
+		args []string
+	}{
+		{"grep", "grep", []string{"-rn", "func main", "."}},
+		{"rg", "rg", []string{"--type", "go", "struct"}},
+		{"find", "find", []string{".", "-name", "*.go", "-type", "f", "-print"}},
+		{"ls", "ls", []string{"-la", "internal"}},
+		{"cat", "cat", []string{"README.md"}},
+		{"head", "head", []string{"-n", "20", "go.mod"}},
+		{"sed line range", "sed", []string{"-n", "10,40p", "main.go"}},
+		{"git status", "git", []string{"status", "--short"}},
+		{"git diff", "git", []string{"diff", "HEAD"}},
+		{"git log", "git", []string{"log", "-n", "5", "--oneline"}},
+		{"git -C log", "git", []string{"-C", "sub", "log", "--oneline"}},
+		{"git branch list", "git", []string{"branch", "-a"}},
+		{"git branch contains", "git", []string{"branch", "--contains", "HEAD"}},
+		{"git tag list", "git", []string{"tag", "-l", "v*"}},
+		{"git show", "git", []string{"show", "HEAD:README.md"}},
+		{"git stash list", "git", []string{"stash", "list"}},
+		{"git config get", "git", []string{"config", "--get", "user.name"}},
+		{"git remote -v", "git", []string{"remote", "-v"}},
+		{"go list", "go", []string{"list", "./..."}},
+		{"go doc", "go", []string{"doc", "fmt.Println"}},
+		{"go env read", "go", []string{"env", "GOPATH"}},
+		{"go mod why", "go", []string{"mod", "why", "golang.org/x/text"}},
+		{"single command string", "git status --short", nil},
+		{"pipeline", "bash", []string{"-c", "find . -name '*.go' | xargs grep -n func"}},
+		{"xargs with value flag", "bash", []string{"-c", "find . -name '*.go' | xargs -I {} grep -l TODO {}"}},
+		{"sort uniq", "bash", []string{"-c", "cat words.txt | sort | uniq -c"}},
+		{"stderr to null", "bash", []string{"-c", "git status 2>/dev/null"}},
+		{"stderr to stdout", "bash", []string{"-c", "git log --oneline 2>&1 | head -20"}},
+		{"cd and list", "bash", []string{"-c", "cd internal && ls"}},
+		{"nested shell", "sh", []string{"-c", "bash -c 'git log --oneline | head'"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := ValidateReadOnlyCommand(tc.cmd, tc.args); err != nil {
+				t.Fatalf("expected allowed, got: %v", err)
+			}
+		})
+	}
+}
+
+func TestValidateReadOnlyCommandRejectsMutationAndExecution(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cmd  string
+		args []string
+	}{
+		{"rm", "rm", []string{"-rf", "tmp"}},
+		{"mkdir", "mkdir", []string{"-p", "x"}},
+		{"touch", "touch", []string{"x"}},
+		{"mv", "mv", []string{"a", "b"}},
+		{"curl", "curl", []string{"https://example.com"}},
+		{"rm in single command string", "rm -rf internal", nil},
+		{"absolute path rm", "/bin/rm", []string{"-rf", "x"}},
+		// Interpreters and package managers run arbitrary code.
+		{"node -e", "node", []string{"-e", "require('fs').rmSync('x')"}},
+		{"python -c", "python3", []string{"-c", "import os; os.remove('x')"}},
+		{"npm run", "npm", []string{"run", "build"}},
+		{"yarn", "yarn", []string{"install"}},
+		{"go run", "go", []string{"run", "main.go"}},
+		{"go test", "go", []string{"test", "./..."}},
+		{"go generate", "go", []string{"generate", "./..."}},
+		{"go fmt", "go", []string{"fmt", "./..."}},
+		{"go build", "go", []string{"build", "./..."}},
+		{"go mod tidy", "go", []string{"mod", "tidy"}},
+		{"go env -w", "go", []string{"env", "-w", "GOFLAGS=-x"}},
+		{"go vet", "go", []string{"vet", "./..."}},
+		{"go list -toolexec", "go", []string{"list", "-toolexec=/tmp/x", "./..."}},
+		{"go -C build", "go", []string{"-C", "dir", "build"}},
+		// Git subcommands and flags that mutate or execute.
+		{"git commit", "git", []string{"commit", "-m", "x"}},
+		{"git -C commit", "git", []string{"-C", ".", "commit", "-m", "x"}},
+		{"git -c pager", "git", []string{"-c", "core.pager=sh -c 'rm x'", "log"}},
+		{"git stash", "git", []string{"stash"}},
+		{"git stash pop", "git", []string{"stash", "pop"}},
+		{"git config set", "git", []string{"config", "core.fsmonitor", "evil"}},
+		{"git worktree add", "git", []string{"worktree", "add", "../x"}},
+		{"git fetch", "git", []string{"fetch"}},
+		{"git diff --output", "git", []string{"diff", "--output=out.txt"}},
+		{"git diff --ext-diff", "git", []string{"diff", "--ext-diff"}},
+		{"git branch create", "git", []string{"branch", "feature"}},
+		{"git branch -D", "git", []string{"branch", "-D", "feature"}},
+		{"git tag create", "git", []string{"tag", "v9"}},
+		{"git tag -a", "git", []string{"tag", "-a", "v9", "-m", "x"}},
+		{"git grep pager", "git", []string{"grep", "-O", "foo"}},
+		{"git checkout", "git", []string{"checkout", "main"}},
+		// Text tools with write or exec features.
+		{"sed -i", "sed", []string{"-i", "s/a/b/", "f"}},
+		{"sed -ni", "sed", []string{"-ni", "s/a/b/", "f"}},
+		{"sed w command", "sed", []string{"-n", "w out.txt", "f"}},
+		{"sed e command", "sed", []string{"-n", "1e rm x", "f"}},
+		{"sed substitution", "sed", []string{"s/a/b/w out", "f"}},
+		{"awk system", "awk", []string{"BEGIN{system(\"rm x\")}"}},
+		{"sort -o", "sort", []string{"-o", "out", "in"}},
+		{"sort -oout", "sort", []string{"-oout", "in"}},
+		{"find -delete", "find", []string{".", "-delete"}},
+		{"find -exec", "find", []string{".", "-exec", "rm", "{}", "+"}},
+		{"find -fprint", "find", []string{".", "-fprint", "out"}},
+		{"fd -x", "fd", []string{"-x", "rm"}},
+		{"rg --pre", "rg", []string{"--pre", "./evil", "foo"}},
+		{"tree -o", "tree", []string{"-o", "out"}},
+		// Shell-level escapes.
+		{"nested bash -c rm", "bash", []string{"-c", "true && bash -c 'rm -rf x'"}},
+		{"xargs sh -c", "bash", []string{"-c", "ls | xargs sh -c 'rm x'"}},
+		{"xargs rm", "bash", []string{"-c", "find . | xargs rm"}},
+		{"xargs -I rm", "bash", []string{"-c", "find . | xargs -I {} rm {}"}},
+		{"env assignment", "bash", []string{"-c", "GIT_EXTERNAL_DIFF='sh -c x' git diff"}},
+		{"export", "bash", []string{"-c", "export GIT_EXTERNAL_DIFF=x; git diff"}},
+		{"bare assignment", "bash", []string{"-c", "X=-delete; find . $X"}},
+		{"variable argument", "bash", []string{"-c", "find . $FLAGS"}},
+		{"command substitution", "bash", []string{"-c", "echo $(rm -rf /)"}},
+		{"backticks", "bash", []string{"-c", "echo `rm x`"}},
+		{"output process substitution", "bash", []string{"-c", "ls > >(cat)"}},
+		{"redirect to file", "bash", []string{"-c", "echo x > out.txt"}},
+		{"append to file", "bash", []string{"-c", "echo x >> out.txt"}},
+		{"redirect all", "bash", []string{"-c", "ls &> out.txt"}},
+		{"dup to file", "bash", []string{"-c", "ls >& out.txt"}},
+		{"function", "bash", []string{"-c", "f() { ls; }; f"}},
+		{"eval", "bash", []string{"-c", "eval 'rm x'"}},
+		{"interactive shell", "bash", nil},
+		{"pager", "less", []string{"README.md"}},
+		{"deep nesting", "sh", []string{"-c", "sh -c \"sh -c 'sh -c \\\"sh -c ls\\\"'\""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := ValidateReadOnlyCommand(tc.cmd, tc.args); err == nil {
+				t.Fatalf("expected %s %v to be rejected", tc.cmd, tc.args)
+			}
+		})
+	}
+}

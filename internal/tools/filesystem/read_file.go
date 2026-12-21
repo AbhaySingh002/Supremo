@@ -42,7 +42,10 @@ func (t *ReadFile) Name() string { return "read_file" }
 func (t *ReadFile) Capabilities() tools.CapabilitySet { return tools.CapabilityReadWorkspace }
 
 func (t *ReadFile) Description() string {
-	return "Reads a file. By default reads the entire file (up to 1,500 lines). For targeted inspection of large files, pass start_line and end_line."
+	return "Reads a text file and returns its lines numbered, with a header naming the returned range and total line count. " +
+		"Without a range it returns up to 1,500 lines; for larger files pass start_line and end_line (at most 1,000 lines per call) and continue from the header's range. " +
+		"Edit tools require that you read a file first in this session, and they reject edits if the file changed since; re-read it then. " +
+		"To find which file or line to read, use grep or glob first."
 }
 
 func (t *ReadFile) Schema() any {

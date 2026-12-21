@@ -157,22 +157,22 @@ func TestCompiler100RoundsLongHorizonContextComposition(t *testing.T) {
 	}
 
 	// B. System prompt must contain WorkingMemory compact continuity
-	if !strings.Contains(prompt.System, "WORKING CONTINUITY (Generation 10)") {
-		t.Errorf("expected working memory in system prompt:\n%s", prompt.System)
+	if !strings.Contains(allContext(prompt), "WORKING CONTINUITY (Generation 10)") {
+		t.Errorf("expected working memory in system prompt:\n%s", allContext(prompt))
 	}
-	if !strings.Contains(prompt.System, "Zero downtime PostgreSQL 15 migration") {
-		t.Errorf("expected objective in system prompt:\n%s", prompt.System)
+	if !strings.Contains(allContext(prompt), "Zero downtime PostgreSQL 15 migration") {
+		t.Errorf("expected objective in system prompt:\n%s", allContext(prompt))
 	}
 
 	// C. System prompt must contain KNOWN RESEARCH EVIDENCE with package.json and negative observation
-	if !strings.Contains(prompt.System, "KNOWN RESEARCH EVIDENCE") {
-		t.Errorf("expected KNOWN RESEARCH EVIDENCE in system prompt:\n%s", prompt.System)
+	if !strings.Contains(allContext(prompt), "KNOWN RESEARCH EVIDENCE") {
+		t.Errorf("expected KNOWN RESEARCH EVIDENCE in system prompt:\n%s", allContext(prompt))
 	}
-	if !strings.Contains(prompt.System, "package.json") {
-		t.Errorf("expected package.json in evidence:\n%s", prompt.System)
+	if !strings.Contains(allContext(prompt), "package.json") {
+		t.Errorf("expected package.json in evidence:\n%s", allContext(prompt))
 	}
-	if !strings.Contains(prompt.System, "AGENTS.md absent/empty") && !strings.Contains(prompt.System, "AGENTS.md") {
-		t.Errorf("expected negative observation in evidence:\n%s", prompt.System)
+	if !strings.Contains(allContext(prompt), "AGENTS.md absent/empty") && !strings.Contains(allContext(prompt), "AGENTS.md") {
+		t.Errorf("expected negative observation in evidence:\n%s", allContext(prompt))
 	}
 
 	// E. Total estimated tokens is well within default context limit

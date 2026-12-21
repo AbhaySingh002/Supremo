@@ -14,6 +14,7 @@ import (
 type providerEnvelope struct {
 	System   string                  `json:"system"`
 	Messages []models.Message        `json:"messages"`
+	Reminder string                  `json:"reminder,omitempty"`
 	Tools    []models.ToolDefinition `json:"tools"`
 }
 
@@ -47,7 +48,10 @@ func freezeProviderRequest(prompt *models.Prompt) error {
 	sort.SliceStable(definitions, func(i, j int) bool { return definitions[i].Name < definitions[j].Name })
 	sort.Strings(prompt.ActiveTools)
 
-	envelope := providerEnvelope{System: prompt.System, Messages: messages, Tools: definitions}
+	// The reminder is part of the request digest but not the header digest:
+	// the header (system + tools) is the cacheable prefix and should only
+	// change on deliberate events such as a mode or model switch.
+	envelope := providerEnvelope{System: prompt.System, Messages: messages, Reminder: prompt.Reminder, Tools: definitions}
 	data, err := json.Marshal(envelope)
 	if err != nil {
 		return fmt.Errorf("encode provider envelope: %w", err)

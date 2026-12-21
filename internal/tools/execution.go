@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/AbhaySingh002/supremo/internal/hostexec"
 )
 
 type contextKey string
@@ -124,6 +126,33 @@ func IsResearchOnly(ctx context.Context) bool {
 	return enabled
 }
 
+// IsReadOnlyCommand reports whether a tool call is an execute_command that the
+// read-only validator accepts.
+func IsReadOnlyCommand(toolName string, input any) bool {
+	return toolName == "execute_command" && researchCommandError(input) == nil
+}
+
+// researchCommandError validates an execute_command input for the research-only
+// boundary. It fails closed: input it cannot decode is an error.
+func researchCommandError(input any) error {
+	data, err := json.Marshal(input)
+	if err != nil {
+		return fmt.Errorf("decode command: %w", err)
+	}
+	var command struct {
+		Command     string            `json:"command"`
+		Args        []string          `json:"args"`
+		Environment map[string]string `json:"environment"`
+	}
+	if err := json.Unmarshal(data, &command); err != nil {
+		return fmt.Errorf("decode command: %w", err)
+	}
+	if len(command.Environment) > 0 {
+		return fmt.Errorf("environment overrides are not allowed in read-only research")
+	}
+	return hostexec.ValidateReadOnlyCommand(command.Command, command.Args)
+}
+
 // WithActiveTools installs the prompt-scoped execution allowlist. An absent
 // value preserves direct, user-approved plan execution; a present list blocks
 // model-fabricated names before validation, approval, or side effects.
@@ -182,7 +211,10 @@ type approvalDecision struct {
 
 // RequiresApprovalFor applies the selected session policy to one tool invocation.
 func RequiresApprovalFor(ctx context.Context, desc ToolDescriptor, input any) bool {
-	if IsResearchOnly(ctx) && desc.Name == "execute_command" {
+	// A command the read-only validator accepts only inspects the workspace,
+	// so it never needs approval. During plan research, a command that fails
+	// validation is denied by Manager before this point.
+	if IsReadOnlyCommand(desc.Name, input) {
 		return false
 	}
 	return RequiresApprovalInMode(ApprovalModeFromContext(ctx), desc, input)

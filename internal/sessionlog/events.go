@@ -430,77 +430,118 @@ type ReplayState struct {
 	DispatchedToolCallIDs []string
 	PlanModeActive        bool
 	Todos                 []TodoItem
+
+	// Incremental indexes, so Apply folds one event in O(1) instead of the
+	// caller re-replaying the whole log after every append.
+	pending       map[string]models.ToolCall
+	dispatched    map[string]bool
+	callOrder     []string // tool call IDs in assistant-message order
+	dispatchOrder []string // tool call IDs in tool/call event order
 }
 
 // Replay folds a complete ordered session log without consulting runtime state.
 func Replay(events []Record) (ReplayState, error) {
-	state := ReplayState{Events: append([]Record(nil), events...), Surface: NewModelSurface()}
-	pending := make(map[string]models.ToolCall)
-	dispatched := make(map[string]bool)
+	state := ReplayState{Events: make([]Record, 0, len(events))}
 	for _, event := range events {
-		if err := state.Surface.Apply(event); err != nil {
+		if err := state.Apply(event); err != nil {
 			return ReplayState{}, err
 		}
-		switch event.Type {
-		case EventTurnStart:
-			state.ActiveTurn = payloadTurn(event.Data, state.ActiveTurn+1)
-			state.ActiveStep = 0
-			state.Todos = nil
-		case EventTurnEnd:
-			state.ActiveTurn = 0
-			state.ActiveStep = 0
-		case EventStepStart:
-			state.ActiveStep = payloadStep(event.Data, state.ActiveStep+1)
-		case EventStepEnd:
-			state.ActiveStep = 0
-		case EventAssistantMessage:
-			if message, ok := MessageForEvent(event); ok {
-				for _, call := range message.ToolCalls {
-					if call.ID != "" {
-						pending[call.ID] = call
-					}
+	}
+	state.init()
+	return state, nil
+}
+
+// init prepares a zero ReplayState on first use; the indexes and the surface
+// start together, so a never-applied state is recognised by its nil maps.
+func (state *ReplayState) init() {
+	if state.pending == nil {
+		state.pending = make(map[string]models.ToolCall)
+		state.dispatched = make(map[string]bool)
+		if len(state.Events) == 0 {
+			state.Surface = NewModelSurface()
+		}
+	}
+}
+
+// Apply folds one more event into the projection, with the same result as
+// replaying the extended log from the start.
+func (state *ReplayState) Apply(event Record) error {
+	state.init()
+	if err := state.Surface.Apply(event); err != nil {
+		return err
+	}
+	state.Events = append(state.Events, event)
+	calls := false
+	switch event.Type {
+	case EventTurnStart:
+		state.ActiveTurn = payloadTurn(event.Data, state.ActiveTurn+1)
+		state.ActiveStep = 0
+		state.Todos = nil
+	case EventTurnEnd:
+		state.ActiveTurn = 0
+		state.ActiveStep = 0
+	case EventStepStart:
+		state.ActiveStep = payloadStep(event.Data, state.ActiveStep+1)
+	case EventStepEnd:
+		state.ActiveStep = 0
+	case EventAssistantMessage:
+		if message, ok := MessageForEvent(event); ok {
+			for _, call := range message.ToolCalls {
+				state.callOrder = append(state.callOrder, call.ID)
+				if call.ID != "" {
+					state.pending[call.ID] = call
 				}
 			}
-		case EventToolResult:
-			if message, ok := MessageForEvent(event); ok {
-				delete(pending, message.ToolCallID)
-				delete(dispatched, message.ToolCallID)
+			calls = true
+		}
+	case EventToolResult:
+		if message, ok := MessageForEvent(event); ok {
+			delete(state.pending, message.ToolCallID)
+			delete(state.dispatched, message.ToolCallID)
+			calls = true
+		}
+	case EventToolCall:
+		if payload, ok := toolCall(event.Data); ok {
+			state.dispatchOrder = append(state.dispatchOrder, payload.CallID)
+			if payload.CallID != "" {
+				state.dispatched[payload.CallID] = true
 			}
-		case EventToolCall:
-			if payload, ok := toolCall(event.Data); ok && payload.CallID != "" {
-				dispatched[payload.CallID] = true
-			}
-		case EventPlanMode:
-			if active, ok := planMode(event.Data); ok {
-				state.PlanModeActive = active
-			}
-		case EventTodoWrite:
-			state.Todos = todos(event.Data)
+			calls = true
+		}
+	case EventPlanMode:
+		if active, ok := planMode(event.Data); ok {
+			state.PlanModeActive = active
+		}
+	case EventTodoWrite:
+		state.Todos = todos(event.Data)
+	}
+	if calls {
+		state.derivePendingCalls()
+	}
+	return nil
+}
+
+// derivePendingCalls lists open and dispatched-but-unfinished tool calls in
+// the order the model issued them.
+func (state *ReplayState) derivePendingCalls() {
+	state.PendingToolCalls = state.PendingToolCalls[:0]
+	for _, id := range state.callOrder {
+		if call, ok := state.pending[id]; ok {
+			state.PendingToolCalls = append(state.PendingToolCalls, call)
 		}
 	}
-	for _, event := range events {
-		if event.Type != EventAssistantMessage {
-			continue
-		}
-		message, ok := MessageForEvent(event)
-		if !ok {
-			continue
-		}
-		for _, call := range message.ToolCalls {
-			if pendingCall, ok := pending[call.ID]; ok {
-				state.PendingToolCalls = append(state.PendingToolCalls, pendingCall)
-			}
+	if len(state.PendingToolCalls) == 0 {
+		state.PendingToolCalls = nil
+	}
+	state.DispatchedToolCallIDs = state.DispatchedToolCallIDs[:0]
+	for _, id := range state.dispatchOrder {
+		if state.dispatched[id] {
+			state.DispatchedToolCallIDs = append(state.DispatchedToolCallIDs, id)
 		}
 	}
-	for _, event := range events {
-		if event.Type != EventToolCall {
-			continue
-		}
-		if payload, ok := toolCall(event.Data); ok && dispatched[payload.CallID] {
-			state.DispatchedToolCallIDs = append(state.DispatchedToolCallIDs, payload.CallID)
-		}
+	if len(state.DispatchedToolCallIDs) == 0 {
+		state.DispatchedToolCallIDs = nil
 	}
-	return state, nil
 }
 
 func payloadTurn(data any, fallback int) int {
@@ -623,7 +664,7 @@ func RepairTail(events []Record) []Record {
 			content = "Error: tool execution interrupted by process restart (unknown outcome)"
 		}
 		extra = append(extra, Record{Seq: seq, Type: EventToolResult, Message: models.Message{
-			Role: models.RoleTool, Content: content, ToolCallID: call.ID, ToolName: call.Name,
+			Role: models.RoleTool, Content: content, ToolCallID: call.ID, ToolName: call.Name, IsError: true,
 		}, SurfaceOp: &SurfaceOp{Kind: SurfaceAppend}})
 		seq++
 	}
@@ -831,7 +872,7 @@ func ApplyEventMeta(input state.EventInput, meta EventMeta) state.EventInput {
 	return input
 }
 
-// Append persists a v2 session event. SQLite allocates the event sequence
+// Append persists a v2 session event. The store allocates the event sequence
 // atomically; that sequence is the source reference used by all new records.
 func Append(ctx context.Context, store state.EventStore, sessionID string, event Record) (Record, error) {
 	if store == nil {
@@ -857,15 +898,25 @@ func Append(ctx context.Context, store state.EventStore, sessionID string, event
 // Load returns only session-log events. Legacy workspace events are ignored;
 // an unknown v2 session envelope must be marked ignorable to be skipped.
 func Load(ctx context.Context, store state.EventStore, sessionID string) ([]Record, error) {
-	raw, err := store.Events(ctx, state.EventQuery{SessionID: sessionID})
+	records, _, err := LoadSince(ctx, store, sessionID, 0)
+	return records, err
+}
+
+// LoadSince returns the session's records stored after the store sequence
+// after, and the highest store sequence it read (after itself when nothing is
+// new). Callers that keep a projection use it to decode only new events.
+func LoadSince(ctx context.Context, store state.EventStore, sessionID string, after int64) ([]Record, int64, error) {
+	raw, err := store.Events(ctx, state.EventQuery{SessionID: sessionID, After: after})
 	if err != nil {
-		return nil, err
+		return nil, after, err
 	}
+	last := after
 	events := make([]Record, 0, len(raw))
 	for _, stored := range raw {
+		last = max(last, stored.Sequence)
 		event, sessionRecord, err := decode(stored)
 		if err != nil {
-			return nil, err
+			return nil, after, err
 		}
 		if !sessionRecord {
 			continue
@@ -877,17 +928,17 @@ func Load(ctx context.Context, store state.EventStore, sessionID string) ([]Reco
 			if event.Version < CurrentVersion || event.Ignorable {
 				continue
 			}
-			return nil, fmt.Errorf("session %s contains unknown required event %q", sessionID, event.Type)
+			return nil, after, fmt.Errorf("session %s contains unknown required event %q", sessionID, event.Type)
 		}
 		events = append(events, event)
 	}
 	sort.Slice(events, func(i, j int) bool { return events[i].Seq < events[j].Seq })
 	for i := 1; i < len(events); i++ {
 		if events[i].Seq <= events[i-1].Seq {
-			return nil, fmt.Errorf("session events are not strictly ordered")
+			return nil, after, fmt.Errorf("session events are not strictly ordered")
 		}
 	}
-	return events, nil
+	return events, last, nil
 }
 
 func decode(stored state.Event) (Record, bool, error) {

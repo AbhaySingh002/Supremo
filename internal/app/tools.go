@@ -20,6 +20,8 @@ func registerBuiltinTools(registry *tools.Registry) error {
 		meta tools.ToolMetadata
 	}{
 		{&filesystem.ReadFile{}, inspectFS("read_file", true, false)},
+		{&filesystem.Grep{}, searchFS("grep", "grep", "rg", "search", "find", "pattern", "regex")},
+		{&filesystem.Glob{}, searchFS("glob", "glob", "find", "list", "files", "ls")},
 		{&filesystem.WriteFile{}, writeFS("write_file", true)},
 		{&filesystem.ReplaceInFile{}, writeFS("replace_in_file", true)},
 		{&filesystem.RenameFile{}, writeFS("rename_file", true)},
@@ -84,6 +86,10 @@ func registerPlanAndInteractionTools(registry *tools.Registry, qService *questio
 
 func inspectFS(name string, inspection, persist bool) tools.ToolMetadata {
 	return tools.ToolMetadata{CanonicalName: name, Family: "filesystem", CapabilityTags: []string{"filesystem.read", "read", "view", "inspect", "show", "cat"}, Access: tools.ToolAccessRead, Inspection: inspection, PersistCallObservation: persist, ParallelSafe: true}
+}
+
+func searchFS(name string, tags ...string) tools.ToolMetadata {
+	return tools.ToolMetadata{CanonicalName: name, Family: "filesystem", CapabilityTags: append([]string{"filesystem.search"}, tags...), Access: tools.ToolAccessRead, Inspection: true, ParallelSafe: true}
 }
 
 func writeFS(name string, batmanManifest bool) tools.ToolMetadata {

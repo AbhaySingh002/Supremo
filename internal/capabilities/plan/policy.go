@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/AbhaySingh002/supremo/internal/hostexec"
 	"github.com/AbhaySingh002/supremo/internal/runtime"
 	"github.com/AbhaySingh002/supremo/internal/tools"
 	"github.com/AbhaySingh002/supremo/internal/tools/terminal"
@@ -40,7 +41,7 @@ func (g *Guard) BeforeTool(event runtime.BeforeToolEvent) (runtime.BeforeToolDec
 		if len(event.Call.Arguments) > 0 {
 			_ = json.Unmarshal(event.Call.Arguments, &input)
 		}
-		if err := terminal.ValidateReadOnlyCommand(input.Command, input.Args); err != nil {
+		if err := hostexec.ValidateReadOnlyCommand(input.Command, input.Args); err != nil {
 			return runtime.BeforeToolDecision{
 				Result: &tools.ToolResult{
 					Status:    tools.ToolStatusDenied,

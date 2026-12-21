@@ -105,14 +105,14 @@ func TestCompilerDurableObservationsSurviveLongHorizon(t *testing.T) {
 	}
 
 	// 7. Assert that KNOWN RESEARCH EVIDENCE survives in system prompt with both observations
-	if !strings.Contains(prompt.System, "KNOWN RESEARCH EVIDENCE") {
-		t.Fatalf("expected system prompt to contain KNOWN RESEARCH EVIDENCE, got:\n%s", prompt.System)
+	if !strings.Contains(allContext(prompt), "KNOWN RESEARCH EVIDENCE") {
+		t.Fatalf("expected system prompt to contain KNOWN RESEARCH EVIDENCE, got:\n%s", allContext(prompt))
 	}
-	if !strings.Contains(prompt.System, "package.json @ hash") || !strings.Contains(prompt.System, "Next.js project with React and Tailwind") {
-		t.Fatalf("expected package.json observation to survive in system prompt, got:\n%s", prompt.System)
+	if !strings.Contains(allContext(prompt), "package.json @ hash") || !strings.Contains(allContext(prompt), "Next.js project with React and Tailwind") {
+		t.Fatalf("expected package.json observation to survive in system prompt, got:\n%s", allContext(prompt))
 	}
-	if !strings.Contains(prompt.System, "AGENTS.md absent/empty") || !strings.Contains(prompt.System, "0 matches") {
-		t.Fatalf("expected AGENTS.md negative observation to survive in system prompt, got:\n%s", prompt.System)
+	if !strings.Contains(allContext(prompt), "AGENTS.md absent/empty") || !strings.Contains(allContext(prompt), "0 matches") {
+		t.Fatalf("expected AGENTS.md negative observation to survive in system prompt, got:\n%s", allContext(prompt))
 	}
 }
 
@@ -161,8 +161,8 @@ func TestCompilerObservationInvalidationOnMutation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(prompt1.System, "main.go @ hash") {
-		t.Fatalf("expected main.go observation before mutation, got:\n%s", prompt1.System)
+	if !strings.Contains(allContext(prompt1), "main.go @ hash") {
+		t.Fatalf("expected main.go observation before mutation, got:\n%s", allContext(prompt1))
 	}
 
 	// 4. Mutate file on disk
@@ -181,8 +181,8 @@ func TestCompilerObservationInvalidationOnMutation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(prompt2.System, "main.go @ hash") {
-		t.Fatalf("expected stale main.go observation to be pruned after mutation, got:\n%s", prompt2.System)
+	if strings.Contains(allContext(prompt2), "main.go @ hash") {
+		t.Fatalf("expected stale main.go observation to be pruned after mutation, got:\n%s", allContext(prompt2))
 	}
 }
 
@@ -249,8 +249,8 @@ func TestCompilerWorkingMemoryCoexistsWithActivePlan(t *testing.T) {
 	}
 
 	// Assert working_memory is present in system prompt despite active plan
-	if !strings.Contains(prompt.System, "working_memory") || !strings.Contains(prompt.System, "Completed initial repository scan") {
-		t.Fatalf("expected working_memory to be present in prompt alongside active plan, got:\n%s", prompt.System)
+	if !strings.Contains(allContext(prompt), "working_memory") || !strings.Contains(allContext(prompt), "Completed initial repository scan") {
+		t.Fatalf("expected working_memory to be present in prompt alongside active plan, got:\n%s", allContext(prompt))
 	}
 }
 
@@ -288,14 +288,14 @@ func TestSWERequestUsesObservationFactNotToolBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(prompt.System, "page.tsx @ hash") || !strings.Contains(prompt.System, sum) {
-		t.Fatalf("expected verified fact+hash, got:\n%s", prompt.System)
+	if !strings.Contains(allContext(prompt), "page.tsx @ hash") || !strings.Contains(allContext(prompt), sum) {
+		t.Fatalf("expected verified fact+hash, got:\n%s", allContext(prompt))
 	}
 	if len(prompt.Messages) != 2 || prompt.Messages[1].Content != body {
 		t.Fatalf("native tool result must stay on the surface: %#v", prompt.Messages)
 	}
-	if strings.Contains(prompt.System, body) {
-		t.Fatalf("tool body leaked into system prompt:\n%s", prompt.System)
+	if strings.Contains(allContext(prompt), body) {
+		t.Fatalf("tool body leaked into system prompt:\n%s", allContext(prompt))
 	}
 }
 
@@ -321,7 +321,7 @@ func TestSWEStallCompileOmitsRereadAndNamesStrategy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(prompt.System, "Previous strategy: read_file") || !strings.Contains(strings.ToLower(prompt.System), "different strategy") {
-		t.Fatalf("expected stall guidance in focus, got:\n%s", prompt.System)
+	if !strings.Contains(allContext(prompt), "Previous strategy: read_file") || !strings.Contains(strings.ToLower(allContext(prompt)), "different strategy") {
+		t.Fatalf("expected stall guidance in focus, got:\n%s", allContext(prompt))
 	}
 }

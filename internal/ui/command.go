@@ -441,6 +441,9 @@ func formatModelCatalog(value api.ModelCatalog) string {
 
 func formatUsage(value api.Usage) string {
 	out := fmt.Sprintf("Runtime usage: input %d, output %d", value.InputTokens, value.OutputTokens)
+	if value.CacheReadTokens > 0 && value.InputTokens > 0 {
+		out += fmt.Sprintf(" (cache read %d, %d%%)", value.CacheReadTokens, value.CacheReadTokens*100/value.InputTokens)
+	}
 	if value.CostUSD != nil {
 		out += fmt.Sprintf(", cost $%.6f", *value.CostUSD)
 	}

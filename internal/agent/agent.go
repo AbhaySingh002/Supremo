@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -448,7 +449,11 @@ func (a *Agent) parallelSafe(call models.ToolCall) bool {
 		return false
 	}
 	desc, err := a.toolManager.Descriptor(call.Name)
-	return err == nil && desc.ParallelSafe
+	if err != nil {
+		return false
+	}
+	// Read-only commands run as independent processes, so they are reentrant.
+	return desc.ParallelSafe || tools.IsReadOnlyCommand(call.Name, call.Arguments)
 }
 
 func (a *Agent) parallelLimit() int {
@@ -493,7 +498,7 @@ func (a *Agent) executeGroup(ctx context.Context, session *Session, calls []mode
 		}
 		active++
 		go func() {
-			done <- settledToolCall{index: index, result: a.dispatchPrepared(prepared)}
+			done <- settledToolCall{index: index, result: a.dispatchRecovered(prepared)}
 		}()
 		return nil
 	}
@@ -606,6 +611,22 @@ func (a *Agent) prepareOne(ctx context.Context, sessionID, taskID string, call m
 	return prepared
 }
 
+// dispatchRecovered runs a tool call on its own goroutine. A panic becomes a
+// failed result, so the call keeps its paired tool result and the process
+// survives.
+func (a *Agent) dispatchRecovered(prepared preparedToolCall) (res ToolExecutionResult) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			logging.Error("Tool %s (id=%s) panicked: %v\n%s", prepared.call.Name, prepared.call.ID, recovered, debug.Stack())
+			err := fmt.Errorf("internal error in tool %s: %v", prepared.call.Name, recovered)
+			obs := NewObservation(prepared.call.Name, nil, err)
+			res = ToolExecutionResult{CallID: prepared.call.ID, ToolName: prepared.call.Name, Status: obs.Status,
+				Outcome: tools.ClassifyToolOutcome(nil, err), Observation: obs, Output: obs.Output, Err: err}
+		}
+	}()
+	return a.dispatchPrepared(prepared)
+}
+
 func (a *Agent) dispatchPrepared(prepared preparedToolCall) ToolExecutionResult {
 	call, ctx, desc := prepared.call, prepared.ctx, prepared.descriptor
 	start := time.Now()
@@ -650,7 +671,7 @@ func (a *Agent) commitOne(ctx context.Context, session *Session, taskID string, 
 		summary.ReusedCount++
 	}
 	if session != nil {
-		msg := models.Message{Role: models.RoleTool, Content: execRes.Output, ToolCallID: call.ID, ToolName: call.Name}
+		msg := models.Message{Role: models.RoleTool, Content: execRes.Output, ToolCallID: call.ID, ToolName: call.Name, IsError: !execRes.Success}
 		if err := a.appendTerminalConfigured(ctx, session, turnConfig{taskID: taskID}, msg); err != nil {
 			summary.Outcome = tools.ToolOutcomeFatal
 			summary.Err = errors.Join(summary.Err, fmt.Errorf("persist tool result %s: %w", call.ID, err))
@@ -777,6 +798,7 @@ func (a *Agent) synthesizeSkippedCalls(ctx context.Context, session *Session, ta
 				Content:    message,
 				ToolCallID: call.ID,
 				ToolName:   call.Name,
+				IsError:    !skippedRes.Success,
 			}); err != nil {
 				return err
 			}

@@ -59,6 +59,8 @@ type App struct {
 	Backend         *backend.Service
 	Workspace       string
 	Trusted         bool
+
+	contextBuilder *agent.RealContextBuilder
 }
 
 // New constructs the application, initializing and wiring together all subsystems.
@@ -97,7 +99,9 @@ func NewWithRuntimeOverrides(overrides providers.RuntimeOverrides) (*App, error)
 	}
 	ctx = security.WithWorkspaceTrust(ctx, trusted)
 
-	store, err := state.OpenContext(ctx, workspace)
+	// Sessions, their event logs, and working state survive restarts: the
+	// store journals to the user's data directory, never into the repository.
+	store, err := state.OpenDurable(workspace, state.DataDir())
 	if err != nil {
 		return nil, fmt.Errorf("open workspace state: %w", err)
 	}
@@ -140,7 +144,7 @@ func NewWithRuntimeOverrides(overrides providers.RuntimeOverrides) (*App, error)
 
 	// 6. Load the fixed prompt templates once.
 	compiler := contextcompiler.New(store)
-	contextBuilder, err := agent.NewRealContextBuilder(registry, compiler, providerManager.ContextLimit, trusted)
+	contextBuilder, err := agent.NewRealContextBuilder(registry, compiler, providerManager.ContextLimit, trusted, security.DefaultTrustDir())
 	if err != nil {
 		return nil, fmt.Errorf("failed to load prompts: %w", err)
 	}
@@ -154,7 +158,7 @@ func NewWithRuntimeOverrides(overrides providers.RuntimeOverrides) (*App, error)
 			toolManager,
 			contextBuilder,
 			transcript,
-			newRuntimeHooks(workspace, store),
+			newRuntimeHooks(workspace),
 		)
 		return appAgent, nil
 	})
@@ -186,6 +190,7 @@ func NewWithRuntimeOverrides(overrides providers.RuntimeOverrides) (*App, error)
 		Backend:         backendService,
 		Workspace:       workspace,
 		Trusted:         trusted,
+		contextBuilder:  contextBuilder,
 	}, nil
 }
 
@@ -224,5 +229,8 @@ func (a *App) TrustWorkspace() error {
 		return fmt.Errorf("trust workspace: %w", err)
 	}
 	a.Trusted = true
+	if a.contextBuilder != nil {
+		a.contextBuilder.SetTrusted(true)
+	}
 	return nil
 }

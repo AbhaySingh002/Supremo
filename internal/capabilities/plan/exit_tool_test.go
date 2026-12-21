@@ -12,10 +12,26 @@ import (
 type mockQuestionProvider struct {
 	answers questions.AnswerSet
 	err     error
+	last    questions.Request
 }
 
 func (m *mockQuestionProvider) Ask(ctx context.Context, req questions.Request) (questions.AnswerSet, error) {
+	m.last = req
 	return m.answers, m.err
+}
+
+// The plan review must carry its run, so interrupting that run resolves it.
+func TestExitPlanModeReviewCarriesRunID(t *testing.T) {
+	provider := &mockQuestionProvider{answers: questions.AnswerSet{Answers: []questions.Answer{{ID: "plan_review", Selected: []string{"Approve"}}}}}
+	service := questions.NewService(nil)
+	service.SetProvider(provider)
+	ctx := tools.WithProgressScope(context.Background(), tools.ProgressScope{SessionID: "s1", RunID: "run-7"})
+	if _, err := plan.NewExitPlanMode(service).Execute(ctx, map[string]any{"plan": "# Plan\n1. Do it"}); err != nil {
+		t.Fatal(err)
+	}
+	if provider.last.RunID != "run-7" || provider.last.SessionID != "s1" {
+		t.Fatalf("review request = %+v, want session s1 and run run-7", provider.last)
+	}
 }
 
 func TestExitPlanModeValidationAndReviewFlow(t *testing.T) {
@@ -33,13 +49,14 @@ func TestExitPlanModeValidationAndReviewFlow(t *testing.T) {
 		t.Fatalf("expected failure when plan has no '# ' heading, got: %#v", res)
 	}
 
-	// 2. No question provider -> failed with NO_QUESTION_PROVIDER
+	// 2. No reviewer (one-shot --plan): the plan completes unreviewed, without
+	// a retryable failure loop and without leaving Plan Mode.
 	res, err = exitTool.Execute(ctx, map[string]any{"plan": "# Implementation Plan\n1. Do thing"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Success || res.Status != tools.ToolStatusFailed {
-		t.Fatalf("expected failure without provider, got: %#v", res)
+	if !res.Success || res.Retryable || res.RequestPlanModeExit || res.Status != tools.ToolStatusCompleted {
+		t.Fatalf("expected an unreviewed completed plan without provider, got: %#v", res)
 	}
 
 	// 3. User provides feedback / rejects, so no transition is requested.

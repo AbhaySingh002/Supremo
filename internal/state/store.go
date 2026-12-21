@@ -24,8 +24,10 @@ var repositories = struct {
 	byRoot map[string]*Store
 }{byRoot: make(map[string]*Store)}
 
-// Store is the workspace-local, in-memory implementation of Repository.
-// ponytail: all state is ephemeral; lost on process exit by design.
+// Store is the workspace-local implementation of Repository. State lives in
+// memory; a store opened with OpenDurable also journals every mutation to the
+// user's data directory and replays it on the next start (see journal.go).
+// Stores opened with Open alone stay in memory, as tests expect.
 type Store struct {
 	root        string
 	objects     string
@@ -41,6 +43,16 @@ type Store struct {
 	documents    map[string]Document      // key: kind:id
 	files        map[string]string        // path → fileID
 	fileVersions map[string][]FileVersion // path → versions
+
+	// Indexes into events: per-session positions (in sequence order) and the
+	// first event for each idempotency key. appendEventsLocked maintains them.
+	sessionEvents map[string][]int
+	keyEvents     map[string]int
+
+	// journal persists mutations for a durable store (nil when in-memory);
+	// durable stores keep their objects directory on close.
+	journal *journal
+	durable bool
 
 	workspaceMemory   string
 	workspaceRevision *WorkspaceRevision
@@ -129,6 +141,8 @@ func CloseWorkspace(root string) error {
 	store.closeSubscriptions()
 
 	store.mu.Lock()
+	journalErr := store.journal.close()
+	store.journal = nil
 	store.events = nil
 	store.sessions = nil
 	store.messages = nil
@@ -139,10 +153,10 @@ func CloseWorkspace(root string) error {
 	store.fileVersions = nil
 	store.mu.Unlock()
 
-	if store.objects != "" {
+	if store.objects != "" && !store.durable {
 		_ = os.RemoveAll(store.objects)
 	}
-	return nil
+	return journalErr
 }
 
 func canonicalRoot(root string) (string, error) {
@@ -166,18 +180,23 @@ func open(_ context.Context, root string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	hash := sha256.Sum256([]byte(clean))
-	workspaceID := "ws-" + hex.EncodeToString(hash[:8])
-
 	objects, err := os.MkdirTemp("", "supremo-artifacts-*")
 	if err != nil {
 		return nil, fmt.Errorf("create temp objects directory: %w", err)
 	}
+	return newStore(clean, objects), nil
+}
 
+func workspaceIDFor(cleanRoot string) string {
+	hash := sha256.Sum256([]byte(cleanRoot))
+	return "ws-" + hex.EncodeToString(hash[:8])
+}
+
+func newStore(clean, objects string) *Store {
 	return &Store{
 		root:         clean,
 		objects:      objects,
-		workspaceID:  workspaceID,
+		workspaceID:  workspaceIDFor(clean),
 		sessions:     make(map[string]Session),
 		messages:     make(map[string][]Message),
 		artifacts:    make(map[string]Artifact),
@@ -185,7 +204,7 @@ func open(_ context.Context, root string) (*Store, error) {
 		files:        make(map[string]string),
 		fileVersions: make(map[string][]FileVersion),
 		subscribers:  make(map[uint64]*eventSubscriber),
-	}, nil
+	}
 }
 
 func (s *Store) WorkspaceID() string { return s.workspaceID }
@@ -197,7 +216,9 @@ func (s *Store) RecordLegacyImport(_ context.Context, path string, data []byte) 
 	event := s.createEventLocked(EventInput{
 		Type: "legacy.imported", Payload: data,
 	})
-	s.events = append(s.events, event)
+	if err := s.appendEventsLocked(event); err != nil {
+		return err
+	}
 	s.publishCommittedLocked([]Event{event})
 	return nil
 }
@@ -230,10 +251,8 @@ func (s *Store) AppendEvent(_ context.Context, input EventInput) (Event, error) 
 	}
 	// Idempotency check
 	if input.IdempotencyKey != "" {
-		for _, e := range s.events {
-			if e.IdempotencyKey == input.IdempotencyKey {
-				return e, nil
-			}
+		if index, ok := s.keyEvents[input.IdempotencyKey]; ok {
+			return s.events[index], nil
 		}
 	}
 	s.nextEventSeq++
@@ -244,7 +263,9 @@ func (s *Store) AppendEvent(_ context.Context, input EventInput) (Event, error) 
 		IdempotencyKey: input.IdempotencyKey, PayloadVersion: input.PayloadVersion,
 		Payload: payload, CreatedAt: createdAt,
 	}
-	s.events = append(s.events, event)
+	if err := s.appendEventsLocked(event); err != nil {
+		return Event{}, err
+	}
 	s.publishCommittedLocked([]Event{event})
 	return event, nil
 }
@@ -255,7 +276,42 @@ func (s *Store) Events(_ context.Context, query EventQuery) ([]Event, error) {
 	return s.filterEventsLocked(query), nil
 }
 
+// appendEventsLocked journals and records committed events. Every write to
+// s.events goes through here or through replay's indexEventLocked.
+func (s *Store) appendEventsLocked(events ...Event) error {
+	for _, event := range events {
+		if err := s.journalLocked(recordEvent, event, gateEventTypes[event.Type]); err != nil {
+			return err
+		}
+		s.indexEventLocked(event)
+	}
+	return nil
+}
+
+// indexEventLocked appends an event in memory and keeps the lookup indexes in step.
+func (s *Store) indexEventLocked(events ...Event) {
+	if s.sessionEvents == nil {
+		s.sessionEvents = make(map[string][]int)
+		s.keyEvents = make(map[string]int)
+	}
+	for _, event := range events {
+		index := len(s.events)
+		s.events = append(s.events, event)
+		if event.SessionID != "" {
+			s.sessionEvents[event.SessionID] = append(s.sessionEvents[event.SessionID], index)
+		}
+		if event.IdempotencyKey != "" {
+			if _, exists := s.keyEvents[event.IdempotencyKey]; !exists {
+				s.keyEvents[event.IdempotencyKey] = index
+			}
+		}
+	}
+}
+
 func (s *Store) filterEventsLocked(query EventQuery) []Event {
+	if query.SessionID != "" {
+		return s.sessionEventsLocked(query)
+	}
 	var result []Event
 	for _, e := range s.events {
 		if query.SessionID != "" && e.SessionID != query.SessionID {
@@ -268,6 +324,29 @@ func (s *Store) filterEventsLocked(query EventQuery) []Event {
 			continue
 		}
 		result = append(result, e)
+		if query.Limit > 0 && len(result) >= query.Limit {
+			break
+		}
+	}
+	return result
+}
+
+// sessionEventsLocked answers a per-session query from the session index,
+// starting at the first event after query.After, instead of scanning every
+// event in the workspace.
+func (s *Store) sessionEventsLocked(query EventQuery) []Event {
+	indexes := s.sessionEvents[query.SessionID]
+	start := 0
+	if query.After > 0 {
+		start = sort.Search(len(indexes), func(i int) bool { return s.events[indexes[i]].Sequence > query.After })
+	}
+	var result []Event
+	for _, index := range indexes[start:] {
+		event := s.events[index]
+		if query.Type != "" && event.Type != query.Type {
+			continue
+		}
+		result = append(result, event)
 		if query.Limit > 0 && len(result) >= query.Limit {
 			break
 		}
@@ -390,6 +469,9 @@ func (s *Store) SaveSession(_ context.Context, input SessionInput) (Session, err
 		CurrentTaskID: input.CurrentTaskID, Provider: input.Provider, Model: input.Model,
 		Metadata: input.Metadata, Data: input.Data, Version: version,
 	}
+	if err := s.journalLocked(recordSession, session, false); err != nil {
+		return Session{}, err
+	}
 	s.sessions[input.ID] = session
 
 	var eventsToAppend []Event
@@ -399,7 +481,9 @@ func (s *Store) SaveSession(_ context.Context, input SessionInput) (Session, err
 		}
 	}
 	if len(eventsToAppend) > 0 {
-		s.events = append(s.events, eventsToAppend...)
+		if err := s.appendEventsLocked(eventsToAppend...); err != nil {
+			return Session{}, err
+		}
 		s.publishCommittedLocked(eventsToAppend)
 	}
 
@@ -443,6 +527,9 @@ func (s *Store) ArchiveSession(_ context.Context, id string) error {
 	session.Status = "archived"
 	session.UpdatedAt = time.Now().UTC()
 	session.Version++
+	if err := s.journalLocked(recordSession, session, false); err != nil {
+		return err
+	}
 	s.sessions[id] = session
 	return nil
 }
@@ -481,6 +568,9 @@ func (s *Store) AppendMessage(_ context.Context, input MessageInput) (Message, e
 		TaskID: input.TaskID, State: state, ParentID: input.ParentID,
 		CreatedAt: createdAt, Parts: parts,
 	}
+	if err := s.journalLocked(recordMessage, msg, false); err != nil {
+		return Message{}, err
+	}
 	s.messages[input.SessionID] = append(s.messages[input.SessionID], msg)
 
 	var eventsToAppend []Event
@@ -493,7 +583,9 @@ func (s *Store) AppendMessage(_ context.Context, input MessageInput) (Message, e
 		}
 	}
 	if len(eventsToAppend) > 0 {
-		s.events = append(s.events, eventsToAppend...)
+		if err := s.appendEventsLocked(eventsToAppend...); err != nil {
+			return Message{}, err
+		}
 		s.publishCommittedLocked(eventsToAppend)
 	}
 
@@ -541,11 +633,18 @@ func (s *Store) Messages(_ context.Context, sessionID string, includeArchived bo
 func (s *Store) ArchiveMessages(_ context.Context, sessionID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.journalLocked(recordMessagesArchived, archivedMessagesRecord{SessionID: sessionID}, false); err != nil {
+		return err
+	}
+	s.archiveMessagesLocked(sessionID)
+	return nil
+}
+
+func (s *Store) archiveMessagesLocked(sessionID string) {
 	msgs := s.messages[sessionID]
 	for i := range msgs {
 		msgs[i].State = "archived"
 	}
-	return nil
 }
 
 // --- Workspace ---
@@ -564,8 +663,11 @@ func (s *Store) ObserveWorkspace(_ context.Context, snap WorkspaceSnapshot) (Wor
 		Dirty: snap.Dirty, Metadata: snap.Metadata, ObservedAt: observedAt,
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.journalLocked(recordWorkspaceRev, rev, false); err != nil {
+		return WorkspaceRevision{}, err
+	}
 	s.workspaceRevision = &rev
-	s.mu.Unlock()
 	return rev, nil
 }
 
@@ -577,8 +679,11 @@ func (s *Store) WorkspaceMemory(_ context.Context) (string, error) {
 
 func (s *Store) SetWorkspaceMemory(_ context.Context, content string) error {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.journalLocked(recordMemory, content, false); err != nil {
+		return err
+	}
 	s.workspaceMemory = content
-	s.mu.Unlock()
 	return nil
 }
 
@@ -612,10 +717,8 @@ func (s *Store) EventByIdempotency(_ context.Context, key string) (Event, bool, 
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	for _, e := range s.events {
-		if e.IdempotencyKey == key {
-			return e, true, nil
-		}
+	if index, ok := s.keyEvents[key]; ok {
+		return s.events[index], true, nil
 	}
 	return Event{}, false, nil
 }
@@ -639,12 +742,7 @@ func (s *Store) SessionSnapshot(ctx context.Context, sessionID string) (SessionS
 			messages = append(messages, m)
 		}
 	}
-	var events []Event
-	for _, e := range s.events {
-		if e.SessionID == sessionID {
-			events = append(events, e)
-		}
-	}
+	events := s.sessionEventsLocked(EventQuery{SessionID: sessionID})
 	return SessionSnapshot{Session: session, Messages: messages, Events: events, Cursor: s.nextEventSeq}, nil
 }
 

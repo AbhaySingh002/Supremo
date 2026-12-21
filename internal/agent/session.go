@@ -50,6 +50,7 @@ type Session struct {
 	events            []SessionEvent         `json:"-"`
 	surface           SurfaceManager         `json:"-"`
 	replay            sessionlog.ReplayState `json:"-"`
+	pulledStoreSeq    int64                  // highest store sequence folded into the surface
 	derived           []models.Message       `json:"-"`
 	derivedNodes      int                    `json:"-"`
 	derivedGeneration uint64                 `json:"-"`

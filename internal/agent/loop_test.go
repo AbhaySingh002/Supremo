@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/AbhaySingh002/supremo/internal/logging"
 	"github.com/AbhaySingh002/supremo/internal/parser"
@@ -133,20 +134,43 @@ func TestParseCompletionAcceptsPlainTextAndToolOnly(t *testing.T) {
 	}
 }
 
-func TestToolObservationExposesArtifactBeforeTruncatedPreview(t *testing.T) {
+// Tool results reach the model as plain text with metadata ahead of the body,
+// so cutting an oversized body never drops what the model needs to continue.
+func TestToolObservationIsPlainTextWithMetadataFirst(t *testing.T) {
+	body := strings.Repeat("é line of file content\n", 4_000) // multi-byte, far over the limit
 	observation := NewObservation("read_file", &tools.ToolResult{
 		Status:     tools.ToolStatusCompleted,
 		Success:    true,
 		ArtifactID: "canonical-artifact",
-		Preview:    strings.Repeat("content", 2_000),
+		Message:    "main.go\nlines 1-4000 of 9000\nhash: abcd1234",
+		Data: map[string]any{
+			"path": "main.go", "returned_range": "1-4000 of 9000", "truncated": true, "content": body,
+			"hash": strings.Repeat("ab", 32), "artifact_id": "canonical-artifact",
+		},
 	}, nil)
-	artifact := strings.Index(observation.Output, `"artifact_id":"canonical-artifact"`)
-	if artifact < 0 {
-		artifact = strings.Index(observation.Output, `"artifact_id": "canonical-artifact"`)
+	out := observation.Output
+	if strings.Contains(out, "canonical-artifact") || strings.Contains(out, strings.Repeat("ab", 32)) || strings.Contains(out, `"content"`) {
+		t.Fatalf("model text must not carry artifact IDs, full hashes, or JSON keys: %.300s", out)
 	}
-	preview := strings.Index(observation.Output, `"preview":`)
-	if artifact < 0 || preview < 0 || artifact > preview {
-		t.Fatalf("artifact must precede preview: %s", observation.Output[:min(len(observation.Output), 300)])
+	if !strings.HasPrefix(out, "main.go\nlines 1-4000 of 9000") || !strings.Contains(out[:600], "returned_range: 1-4000 of 9000") {
+		t.Fatalf("metadata must lead the result: %.600s", out)
+	}
+	if len(out) > maxToolTextChars+200 || !strings.Contains(out, "characters omitted") || !utf8.ValidString(out) {
+		t.Fatalf("oversized output must be bounded on rune boundaries (len=%d)", len(out))
+	}
+	if !strings.HasSuffix(strings.TrimSpace(out), "é line of file content") {
+		t.Fatalf("the tail of the body must survive the cut: %q", out[len(out)-80:])
+	}
+}
+
+// Command results show stdout once, not again as a tail.
+func TestCommandObservationDropsDuplicatedTails(t *testing.T) {
+	observation := NewObservation("execute_command", &tools.ToolResult{
+		Status: tools.ToolStatusCompleted, Success: true, Message: "go test ./...",
+		Data: map[string]any{"command": "go test ./...", "exit_code": 0.0, "stdout": "ok pkg\nok other\n", "stdout_tail": "ok pkg\nok other\n"},
+	}, nil)
+	if strings.Count(observation.Output, "ok other") != 1 || strings.Contains(observation.Output, "stdout_tail") {
+		t.Fatalf("stdout must appear exactly once: %s", observation.Output)
 	}
 }
 

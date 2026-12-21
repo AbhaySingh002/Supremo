@@ -43,15 +43,49 @@ type anthropicMessage struct {
 }
 
 type anthropicToolDefinition struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description,omitempty"`
-	InputSchema map[string]any `json:"input_schema"`
+	Name         string                 `json:"name"`
+	Description  string                 `json:"description,omitempty"`
+	InputSchema  map[string]any         `json:"input_schema"`
+	CacheControl *anthropicCacheControl `json:"cache_control,omitempty"`
 }
+
+type anthropicCacheControl struct {
+	Type string `json:"type"`
+}
+
+// anthropicUsage is the usage block of a response. With prompt caching,
+// input_tokens excludes the cached part, so the full prompt size is the sum.
+type anthropicUsage struct {
+	InputTokens              int `json:"input_tokens"`
+	OutputTokens             int `json:"output_tokens"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+}
+
+func (u anthropicUsage) usage() Usage {
+	return Usage{
+		InputTokens:      u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens,
+		OutputTokens:     u.OutputTokens,
+		CacheReadTokens:  u.CacheReadInputTokens,
+		CacheWriteTokens: u.CacheCreationInputTokens,
+	}
+}
+
+// ephemeralCache marks a prompt-cache breakpoint. The request uses three of the
+// four allowed: the last tool, the system prompt, and the newest message, so
+// each step reads the stable prefix from cache. Explicit breakpoints are used
+// instead of top-level automatic caching because some Anthropic-compatible
+// endpoints reject the latter.
+var ephemeralCache = &anthropicCacheControl{Type: "ephemeral"}
+
+// claudeDefaultContextTokens is the standard Claude context window, used when
+// the models API does not report one.
+const claudeDefaultContextTokens = 200_000
 
 type anthropicRequest struct {
 	Model        string                    `json:"model"`
 	MaxTokens    int                       `json:"max_tokens"`
-	System       string                    `json:"system,omitempty"`
+	System       any                       `json:"system,omitempty"`
 	Messages     []anthropicMessage        `json:"messages"`
 	Tools        []anthropicToolDefinition `json:"tools,omitempty"`
 	OutputConfig any                       `json:"output_config,omitempty"`
@@ -59,9 +93,27 @@ type anthropicRequest struct {
 }
 
 func (p *AnthropicProvider) buildRequest(prompt *models.Prompt, stream bool) anthropicRequest {
-	history := providerMessages(prompt)
+	history := conversationMessages(prompt)
 	messages := make([]anthropicMessage, 0, len(history))
+	lastIsToolResults := false
 	for _, msg := range history {
+		if msg.Role == models.RoleTool {
+			block := map[string]any{"type": "tool_result", "tool_use_id": msg.ToolCallID, "content": msg.Content}
+			if msg.IsError {
+				block["is_error"] = true
+			}
+			// Results of one parallel batch belong in a single user message;
+			// separate messages teach the model to stop calling tools in parallel.
+			if lastIsToolResults {
+				last := &messages[len(messages)-1]
+				last.Content = append(last.Content.([]map[string]any), block)
+				continue
+			}
+			messages = append(messages, anthropicMessage{Role: "user", Content: []map[string]any{block}})
+			lastIsToolResults = true
+			continue
+		}
+		lastIsToolResults = false
 		role := "user"
 		if msg.Role == models.RoleAssistant {
 			role = "assistant"
@@ -77,24 +129,72 @@ func (p *AnthropicProvider) buildRequest(prompt *models.Prompt, stream bool) ant
 			}
 			content = blocks
 		}
-		if msg.Role == models.RoleTool {
-			role = "user"
-			content = []map[string]any{{"type": "tool_result", "tool_use_id": msg.ToolCallID, "content": msg.Content}}
-		}
 		messages = append(messages, anthropicMessage{Role: role, Content: content})
 	}
+	markLastMessageCacheable(messages)
+	messages = appendAnthropicReminder(messages, prompt.Reminder)
 	maxTokens := 8192
 	if prompt.OutputReserve > 0 {
 		maxTokens = max(prompt.OutputReserve, 8192)
 	}
-	req := anthropicRequest{Model: p.model, MaxTokens: maxTokens, System: prompt.System, Messages: messages, Stream: stream}
+	req := anthropicRequest{Model: p.model, MaxTokens: maxTokens, Messages: messages, Stream: stream}
+	if prompt.System != "" {
+		req.System = []map[string]any{{"type": "text", "text": prompt.System, "cache_control": ephemeralCache}}
+	}
 	for _, definition := range prompt.ToolDefinitions {
 		var schema map[string]any
 		if json.Unmarshal(definition.InputSchema, &schema) == nil {
 			req.Tools = append(req.Tools, anthropicToolDefinition{Name: definition.Name, Description: definition.Description, InputSchema: schema})
 		}
 	}
+	if n := len(req.Tools); n > 0 {
+		req.Tools[n-1].CacheControl = ephemeralCache
+	}
 	return req
+}
+
+// appendAnthropicReminder adds the per-step reminder as a final text block
+// after the cache breakpoint, so the cached prefix is the conversation alone
+// and the next step's request extends it.
+func appendAnthropicReminder(messages []anthropicMessage, reminder string) []anthropicMessage {
+	if strings.TrimSpace(reminder) == "" {
+		return messages
+	}
+	block := map[string]any{"type": "text", "text": ReminderText(reminder)}
+	if n := len(messages); n > 0 && messages[n-1].Role == "user" {
+		switch content := messages[n-1].Content.(type) {
+		case []map[string]any:
+			messages[n-1].Content = append(content, block)
+			return messages
+		case string:
+			blocks := []map[string]any{block}
+			if content != "" {
+				blocks = []map[string]any{{"type": "text", "text": content}, block}
+			}
+			messages[n-1].Content = blocks
+			return messages
+		}
+	}
+	return append(messages, anthropicMessage{Role: "user", Content: []map[string]any{block}})
+}
+
+// markLastMessageCacheable puts the moving cache breakpoint on the final block
+// of the newest message, so the next step reuses everything before it.
+func markLastMessageCacheable(messages []anthropicMessage) {
+	if len(messages) == 0 {
+		return
+	}
+	last := &messages[len(messages)-1]
+	switch content := last.Content.(type) {
+	case string:
+		if content != "" {
+			last.Content = []map[string]any{{"type": "text", "text": content, "cache_control": ephemeralCache}}
+		}
+	case []map[string]any:
+		if len(content) > 0 {
+			content[len(content)-1]["cache_control"] = ephemeralCache
+		}
+	}
 }
 
 func (p *AnthropicProvider) Chat(ctx context.Context, prompt *models.Prompt) (*Completion, error) {
@@ -106,11 +206,8 @@ func (p *AnthropicProvider) Chat(ctx context.Context, prompt *models.Prompt) (*C
 			Name  string          `json:"name"`
 			Input json.RawMessage `json:"input"`
 		} `json:"content"`
-		StopReason string `json:"stop_reason"`
-		Usage      struct {
-			InputTokens  int `json:"input_tokens"`
-			OutputTokens int `json:"output_tokens"`
-		} `json:"usage"`
+		StopReason string         `json:"stop_reason"`
+		Usage      anthropicUsage `json:"usage"`
 	}
 	req := p.buildRequest(prompt, false)
 	var responseBody response
@@ -119,7 +216,7 @@ func (p *AnthropicProvider) Chat(ctx context.Context, prompt *models.Prompt) (*C
 		return nil, fmt.Errorf("anthropic execution: %w", err)
 	}
 	finish := NormalizeFinishReason(responseBody.StopReason)
-	completion := &Completion{FinishReason: string(finish), Usage: Usage{InputTokens: responseBody.Usage.InputTokens, OutputTokens: responseBody.Usage.OutputTokens}}
+	completion := &Completion{FinishReason: string(finish), Usage: responseBody.Usage.usage()}
 	var text strings.Builder
 	for _, block := range responseBody.Content {
 		if block.Type == "text" && block.Text != "" {
@@ -166,7 +263,8 @@ func (p *AnthropicProvider) Stream(ctx context.Context, prompt *models.Prompt, r
 
 	scanner := bufio.NewScanner(io.LimitReader(body, maxResponseBytes))
 	scanner.Buffer(make([]byte, 4096), maxResponseBytes)
-	var inputTokens, outputTokens int
+	var startUsage Usage
+	var outputTokens int
 	for scanner.Scan() {
 		line := scanner.Text()
 		if !strings.HasPrefix(line, "data:") {
@@ -180,10 +278,7 @@ func (p *AnthropicProvider) Stream(ctx context.Context, prompt *models.Prompt, r
 			Type    string `json:"type"`
 			Index   int    `json:"index"`
 			Message struct {
-				Usage struct {
-					InputTokens  int `json:"input_tokens"`
-					OutputTokens int `json:"output_tokens"`
-				} `json:"usage"`
+				Usage anthropicUsage `json:"usage"`
 			} `json:"message"`
 			ContentBlock struct {
 				Type string `json:"type"`
@@ -213,16 +308,16 @@ func (p *AnthropicProvider) Stream(ctx context.Context, prompt *models.Prompt, r
 		}
 		switch event.Type {
 		case "message_start":
-			if event.Message.Usage.InputTokens > 0 {
-				inputTokens = event.Message.Usage.InputTokens
+			startUsage = event.Message.Usage.usage()
+			if startUsage.OutputTokens > 0 {
+				outputTokens = startUsage.OutputTokens
 			}
-			if event.Message.Usage.OutputTokens > 0 {
-				outputTokens = event.Message.Usage.OutputTokens
-			}
-			if inputTokens > 0 || outputTokens > 0 {
+			if startUsage.InputTokens > 0 || outputTokens > 0 {
+				usage := startUsage
+				usage.OutputTokens = outputTokens
 				if err := emit(StreamEvent{
 					Type:  StreamEventUsage,
-					Usage: &Usage{InputTokens: inputTokens, OutputTokens: outputTokens},
+					Usage: &usage,
 				}); err != nil {
 					return err
 				}
@@ -278,9 +373,11 @@ func (p *AnthropicProvider) Stream(ctx context.Context, prompt *models.Prompt, r
 		case "message_delta":
 			if event.Usage.OutputTokens > 0 {
 				outputTokens = event.Usage.OutputTokens
+				usage := startUsage
+				usage.OutputTokens = outputTokens
 				if err := emit(StreamEvent{
 					Type:  StreamEventUsage,
-					Usage: &Usage{InputTokens: inputTokens, OutputTokens: outputTokens},
+					Usage: &usage,
 				}); err != nil {
 					return err
 				}
@@ -304,8 +401,9 @@ func (p *AnthropicProvider) Stream(ctx context.Context, prompt *models.Prompt, r
 func (p *AnthropicProvider) FetchMetadata(ctx context.Context) (Metadata, error) {
 	var response struct {
 		Data []struct {
-			ID          string `json:"id"`
-			DisplayName string `json:"display_name"`
+			ID             string `json:"id"`
+			DisplayName    string `json:"display_name"`
+			MaxInputTokens int    `json:"max_input_tokens"`
 		} `json:"data"`
 	}
 	if err := doJSON(ctx, p.client, http.MethodGet, apiURL(p.endpoint, "models"), "", p.headers(), nil, &response); err != nil {
@@ -313,7 +411,13 @@ func (p *AnthropicProvider) FetchMetadata(ctx context.Context) (Metadata, error)
 	}
 	metadata := Metadata{Models: make([]ModelInfo, 0, len(response.Data)), FetchedAt: time.Now().UTC()}
 	for _, item := range response.Data {
-		metadata.Models = append(metadata.Models, ModelInfo{ID: item.ID, Name: item.DisplayName})
+		contextLength := item.MaxInputTokens
+		if contextLength == 0 && strings.HasPrefix(item.ID, "claude-") {
+			// Claude models have at least a 200K-token window; without this the
+			// runtime falls back to a smaller generic limit and compacts early.
+			contextLength = claudeDefaultContextTokens
+		}
+		metadata.Models = append(metadata.Models, ModelInfo{ID: item.ID, Name: item.DisplayName, ContextLength: contextLength})
 	}
 	return metadata, nil
 }

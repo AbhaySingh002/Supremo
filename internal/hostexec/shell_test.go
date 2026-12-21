@@ -89,3 +89,18 @@ func TestDecomposeCommand(t *testing.T) {
 		}
 	}
 }
+
+// A full command line with shell syntax runs through the shell instead of
+// being passed to exec as one program name.
+func TestDecomposeCommandRunsShellSyntaxThroughShell(t *testing.T) {
+	bin, args, err := DecomposeCommand("git status --short", nil)
+	if err != nil || bin != "git" || len(args) != 2 {
+		t.Fatalf("simple command = %q %q %v", bin, args, err)
+	}
+	for _, line := range []string{"go test ./... 2>&1 | tail -40", "make build && ./supremo --version", "echo $HOME", "FOO=1 env"} {
+		bin, args, err := DecomposeCommand(line, nil)
+		if err != nil || len(args) == 0 || args[len(args)-1] != line {
+			t.Fatalf("%q decomposed to %q %q %v; want a shell invocation", line, bin, args, err)
+		}
+	}
+}
