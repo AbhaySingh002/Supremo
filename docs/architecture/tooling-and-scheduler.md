@@ -23,10 +23,16 @@ still omit schemas when necessary, and the selected candidates and rejections
 remain recorded in the context manifest. Planning and audit receive only local,
 read-only inspection tools; side-answer requests receive none.
 
-In Plan Mode, `execute_command` uses AST-based inspection validation (`internal/hostexec`
-and `mvdan.cc/sh/v3/syntax`) to permit read-only exploration commands (`grep`, `find`,
-`rg`, `git status/diff/log`, `cat`, `ls`) while strictly forbidding mutations,
-redirections, command substitutions, or interactive pagers.
+`hostexec.ValidateReadOnlyCommand` parses a command line with `mvdan.cc/sh/v3/syntax`
+and accepts only allowlisted binaries, subcommands, and flags (for example `rg`, `find`
+without `-exec`, `git status/diff/log/show`, `cat`, `sed -n 'A,Bp'`). It rejects
+interpreters, package managers, environment assignments, expansions, file redirection,
+and nested shells that fail the same check. In Plan Mode, `tools.Manager` requires every
+`execute_command` to pass it and fails closed; in every mode, a command that passes runs
+without approval and in parallel. The validator is a usability layer, not a sandbox.
+
+`grep` and `glob` search file contents and names directly: read-only, parallel-safe,
+paginated, and respecting `.gitignore` through `git ls-files` in a repository.
 
 External research tools include `web_search` (zero-API DuckDuckGo discovery) and
 `web_fetch` (article extraction converted to Markdown via Mozilla Readability).

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -91,7 +92,11 @@ func NormalizeToolResult(name string, input any, result *ToolResult, executionEr
 		preview := raw
 		if len(preview) > toolPreviewBytes {
 			notice := []byte("\n… output truncated; full output is in artifact " + result.ArtifactID)
-			preview = append(append([]byte(nil), preview[:toolPreviewBytes-len(notice)]...), notice...)
+			cut := toolPreviewBytes - len(notice)
+			for cut > 0 && !utf8.RuneStart(preview[cut]) {
+				cut-- // never split a multi-byte character
+			}
+			preview = append(append([]byte(nil), preview[:cut]...), notice...)
 		}
 		result.Preview = string(preview)
 	} else {

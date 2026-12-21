@@ -32,13 +32,13 @@ one-shot CLI -> app.AgentAPI -------------------------------┤
 | `internal/agent` | Turn and step loop, session surface, pressure recovery, scheduler, runtime isolation, and subagents |
 | `internal/context` | Read-only request preparation, working-set selection, manifests, traces, and prompt compilation |
 | `internal/sessionlog` | Typed event encoding, replay, lifecycle repair, and model-visible surface reconstruction |
-| `internal/state` | In-memory storage, projections, temporary artifacts, documents, checkpoints, and subscriptions |
+| `internal/state` | Workspace store: in-memory state made durable by an append-only journal in the user data directory (sessions, event log, documents, artifacts), plus projections, checkpoints, and subscriptions |
 | `internal/providers` | Provider registry, protocol adapters, streaming, retries, usage, and model catalogs |
 | `internal/tools` | Tool registry, descriptors, policy, approvals, execution, and activity |
-| `internal/tools/filesystem` | Path locks, read hashes, CAS mutations, atomic writes, and rewind checkpoints |
+| `internal/tools/filesystem` | Path locks, read hashes, CAS mutations, atomic writes, rewind checkpoints, and the `grep` and `glob` search tools |
 | `internal/tools/web` | DuckDuckGo search (`web_search`) and HTML article extraction (`web_fetch`) with SSRF and NAT64 protection |
 | `internal/security` | Persistent workspace trust store, restricted mode gating, and startup interactive trust dialog |
-| `internal/hostexec` | Shell parsing, AST-based inspection validation, shell quoting, and command word splitting |
+| `internal/hostexec` | Shell parsing, the allowlist-based read-only command validator, shell quoting, and command word splitting |
 | `internal/parser` | Turn progress, `<status>` tag extraction, and structured model response parsing |
 | `internal/capabilities` | Plan guards, observation reuse, and repeat-call feedback |
 | `internal/selfupdate` | `supremo update`: latest-release lookup, checksum verification, and in-place binary replacement |
@@ -59,7 +59,7 @@ one-shot CLI -> app.AgentAPI -------------------------------┤
 | Delegate work | `SubagentManager` creates a child session with immutable scope and a durable FIFO queue; the child receives its own runtime |
 | Switch provider or model | The backend verifies configuration before activation; `/model` can refresh configured providers concurrently without exposing credentials |
 | Reconnect a client | The client loads a snapshot, subscribes after its cursor, rejects duplicate events, and reloads when the backend returns `RESYNC_REQUIRED` |
-| Restart Supremo | Run, turn, step, tool, compaction, interaction, and subagent recovery close incomplete durable boundaries without replaying ambiguous side effects |
+| Restart Supremo | The workspace journal is replayed, so sessions and their event logs survive; run, turn, step, tool, compaction, interaction, and subagent recovery then close incomplete boundaries without replaying ambiguous side effects |
 | Shut down | The backend closes admission, subagents stop, session runtimes cancel and drain, then state closes |
 
 ## Core invariants

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	contextcompiler "github.com/AbhaySingh002/supremo/internal/context"
@@ -143,7 +144,7 @@ func TestUntrustedContextBuilderSkipsProjectInstructions(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = state.CloseWorkspace(root) })
 
-	untrusted, err := NewRealContextBuilder(tools.NewRegistry(), contextcompiler.New(store), nil, false)
+	untrusted, err := NewRealContextBuilder(tools.NewRegistry(), contextcompiler.New(store), nil, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,12 +152,17 @@ func TestUntrustedContextBuilderSkipsProjectInstructions(t *testing.T) {
 		t.Fatalf("untrusted workspace loaded project instructions: %q", untrusted.project)
 	}
 
-	trusted, err := NewRealContextBuilder(tools.NewRegistry(), contextcompiler.New(store), nil, true)
+	trusted, err := NewRealContextBuilder(tools.NewRegistry(), contextcompiler.New(store), nil, true, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if trusted.project != "injected" {
+	if !strings.Contains(trusted.project, "injected") {
 		t.Fatalf("trusted workspace lost project instructions: %q", trusted.project)
+	}
+	// Granting trust mid-session loads the repository's instructions.
+	untrusted.SetTrusted(true)
+	if !strings.Contains(untrusted.projectInstructions(), "injected") {
+		t.Fatalf("trusting the workspace did not load its instructions: %q", untrusted.projectInstructions())
 	}
 }
 

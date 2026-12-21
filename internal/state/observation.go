@@ -669,6 +669,15 @@ func FormatRelevantResearchEvidence(observations []Observation, workingPaths []s
 	lowerObj := strings.ToLower(objective)
 	lowerStep := strings.ToLower(planStep)
 
+	// Recency is ranked from the observations' own timestamps rather than the
+	// wall clock, so the same state always renders the same evidence.
+	recency := make(map[string]int, len(observations))
+	byTime := append([]Observation(nil), observations...)
+	sort.SliceStable(byTime, func(i, j int) bool { return byTime[i].CreatedAt.After(byTime[j].CreatedAt) })
+	for rank, obs := range byTime {
+		recency[obs.ID] = rank
+	}
+
 	for _, obs := range observations {
 		s := 0.0
 		for _, wp := range workingPaths {
@@ -683,9 +692,8 @@ func FormatRelevantResearchEvidence(observations []Observation, workingPaths []s
 		if obs.Negative {
 			s += 40.0 // Negative observations prevent redundant scans
 		}
-		ageMinutes := time.Since(obs.CreatedAt).Minutes()
-		if ageMinutes < 60 {
-			s += 30.0 - ageMinutes*0.5
+		if rank := recency[obs.ID]; rank < 30 {
+			s += 30.0 - float64(rank)
 		}
 		scored = append(scored, scoredObs{obs: obs, score: s})
 	}
@@ -758,8 +766,22 @@ func FormatRelevantResearchEvidence(observations []Observation, workingPaths []s
 	}
 
 	if len(indexed) > 0 {
+		// The index is bounded too, or it grows with every observation.
+		indexBudget := maxTokens / 2
+		kept := 0
+		for _, line := range indexed {
+			lineTokens := (len(line) + 3) / 4
+			if indexBudget-lineTokens < 0 {
+				break
+			}
+			indexBudget -= lineTokens
+			kept++
+		}
 		sb.WriteString("\nRetained Evidence Index (Durable Memory):\n")
-		sb.WriteString(strings.Join(indexed, "\n"))
+		sb.WriteString(strings.Join(indexed[:kept], "\n"))
+		if omitted := len(indexed) - kept; omitted > 0 {
+			fmt.Fprintf(&sb, "\n- … %d older observations omitted; re-inspect if needed", omitted)
+		}
 		sb.WriteString("\n")
 	}
 

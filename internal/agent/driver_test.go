@@ -725,3 +725,41 @@ func TestRepairSessionTailClosesDanglingToolAndBoundaries(t *testing.T) {
 		t.Fatalf("derived=%#v", msgs)
 	}
 }
+
+// A panic inside a turn runs on the driver goroutine, outside any caller's
+// recover. It must end the turn with an error and leave the agent usable.
+func TestDriverRecoversPanicInTurn(t *testing.T) {
+	life := &driverLifecycle{}
+	provider := &scriptedProvider{chat: func(_ context.Context, n int, _ *models.Prompt) (*providers.Completion, error) {
+		if n == 0 {
+			panic("provider adapter bug")
+		}
+		return &providers.Completion{Text: "recovered"}, nil
+	}}
+	worker, session := driverAgent(t, provider, &probeTool{}, life)
+	if _, err := worker.Run(context.Background(), session, "first"); err == nil || !strings.Contains(err.Error(), "internal error") {
+		t.Fatalf("panicking turn err = %v, want an internal error", err)
+	}
+	text, err := worker.Run(context.Background(), session, "second")
+	if err != nil || text != "recovered" {
+		t.Fatalf("turn after a panic: text=%q err=%v", text, err)
+	}
+}
+
+// A panic in a tool dispatched on its own goroutine becomes a failed tool
+// result instead of crashing the process.
+func TestDriverRecoversPanicInDispatchedTool(t *testing.T) {
+	life := &driverLifecycle{}
+	provider := &scriptedProvider{chat: func(_ context.Context, n int, _ *models.Prompt) (*providers.Completion, error) {
+		if n == 0 {
+			return &providers.Completion{ToolCalls: []models.ToolCall{{ID: "boom", Name: "probe", Arguments: json.RawMessage(`{}`)}}}, nil
+		}
+		return &providers.Completion{Text: "done"}, nil
+	}}
+	worker, session := driverAgent(t, provider, &probeTool{fn: func(context.Context) (*tools.ToolResult, error) {
+		panic("tool bug")
+	}}, life)
+	if text, err := worker.Run(context.Background(), session, "run it"); err != nil || text != "done" {
+		t.Fatalf("text=%q err=%v", text, err)
+	}
+}

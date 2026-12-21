@@ -40,7 +40,8 @@ work():
 ```
 
 - `requestDigest` is SHA-256 over `{session_id, prompt}`. Agent start digests `{parent, label, prompt, scope}` under key `api:v1:agent.start:<key>` while holding `s.admission`.
-- `CancelRun`: if the run has ended, return the stored result. If it is queued but not started, append a `cancelled` `run/end` directly. If it is active, call `runtimes.CancelSession` and return status `cancelling`. Otherwise return `CONFLICT`.
+- Run lifecycle invariants (`runs.go`): `claimNextRun` appends `run/start` under `s.lifecycle` and registers an `activeRun{runID, cancel}` (a backend-owned run context); the worker releases its slot only after re-checking the queue under `s.mu`, so a concurrent submit is never stranded. `run/start` and `run/end` carry idempotency keys `run.start:<id>` / `run.end:<id>`. `runAccepted` recovers panics into a failed run.
+- `CancelRun` (also under `s.lifecycle`): if the run has ended, return the stored result. If it is queued but not started, append a `cancelled` `run/end` directly. If it is active, cancel that run's own context and return status `cancelling`. Otherwise return `CONFLICT`.
 - `recoverRuns` (on `Start`): for each non-subagent session, every `run/start` without a `run/end` becomes `completed` if a `turn/end{reason:"completed"}` with that correlation ID exists. Otherwise it becomes `interrupted`, and pending interactions for that run are resolved as `interrupted`. Recovered ends set `Recovered: true`. Then restart workers for sessions with pending queued runs. Never replay an ambiguous run.
 - Event metadata: `CorrelationID` = run ID, `CausationID` = message ID (or interaction ID). Propagate it with `sessionlog.WithEventMeta` and `sessionlog.ApplyEventMeta`.
 

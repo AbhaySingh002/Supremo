@@ -67,16 +67,12 @@ func (t *ExitPlanMode) Execute(ctx context.Context, input any) (*tools.ToolResul
 	}
 
 	if t.Questions == nil {
-		return &tools.ToolResult{
-			Status:    tools.ToolStatusFailed,
-			Success:   false,
-			Retryable: true,
-			Message:   "NO_QUESTION_PROVIDER: No user question provider is available to review the plan.",
-		}, nil
+		return unreviewedPlan(planText), nil
 	}
 
 	reviewReq := questions.Request{
 		SessionID: sessionID,
+		RunID:     tools.ProgressScopeFromContext(ctx).RunID,
 		Questions: []questions.Question{
 			{
 				ID:       "plan_review",
@@ -102,12 +98,7 @@ func (t *ExitPlanMode) Execute(ctx context.Context, input any) (*tools.ToolResul
 	answerSet, err := t.Questions.Ask(ctx, reviewReq)
 	if err != nil {
 		if errors.Is(err, questions.ErrNoQuestionProvider) {
-			return &tools.ToolResult{
-				Status:    tools.ToolStatusFailed,
-				Success:   false,
-				Retryable: true,
-				Message:   "NO_QUESTION_PROVIDER: No user question provider is available to review the plan.",
-			}, nil
+			return unreviewedPlan(planText), nil
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
@@ -182,4 +173,17 @@ func (t *ExitPlanMode) Execute(ctx context.Context, input any) (*tools.ToolResul
 		Message:   fmt.Sprintf("Plan not approved: %s. Stay in Plan Mode, incorporate the feedback, and revise the plan.", feedback),
 		Data:      map[string]any{"plan": planText, "approved": false, "feedback": feedback},
 	}, nil
+}
+
+// unreviewedPlan completes the tool when nobody can review the plan, as in a
+// one-shot `--plan` run. Failing here would only make the model resubmit the
+// same plan until the run aborts; instead the plan is returned and Plan Mode
+// stays active, so nothing is executed.
+func unreviewedPlan(planText string) *tools.ToolResult {
+	return &tools.ToolResult{
+		Status:  tools.ToolStatusCompleted,
+		Success: true,
+		Message: "No reviewer is attached, so the plan was recorded without approval and Plan Mode stays active. Do not execute the plan. End your turn now with a short summary of the plan.",
+		Data:    map[string]any{"plan": planText, "approved": false, "reviewed": false},
+	}
 }

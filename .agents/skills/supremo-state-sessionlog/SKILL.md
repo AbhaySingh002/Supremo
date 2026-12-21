@@ -1,6 +1,6 @@
 ---
 name: supremo-state-sessionlog
-description: Change Supremo's storage and event-log layer, meaning internal/state (the in-memory, per-workspace Store with events, sessions, messages, documents, artifacts, file versions, observations, subscriptions and ErrResyncRequired), internal/sessionlog (typed Record envelope, EventType registry, payload structs, ModelSurface replay, RepairTail crash repair, event metadata), and internal/storage (WriteFileAtomic, NewID). Use when adding an event type or payload, changing replay or surface derivation, idempotency, subscriber fan-out, artifacts, or atomic file writes.
+description: Change Supremo's storage and event-log layer, meaning internal/state (the per-workspace Store, in memory and journaled to disk when opened with OpenDurable, with events, sessions, messages, documents, artifacts, file versions, observations, subscriptions and ErrResyncRequired), internal/sessionlog (typed Record envelope, EventType registry, payload structs, ModelSurface replay, RepairTail crash repair, event metadata), and internal/storage (WriteFileAtomic, NewID). Use when adding an event type or payload, changing replay or surface derivation, idempotency, subscriber fan-out, artifacts, or atomic file writes.
 ---
 
 # Supremo state, session log, and storage
@@ -21,9 +21,9 @@ Load `supremo-project` first. This layer is the source of truth that every other
 
 ## Storage model (verified)
 
-- `Store` is in memory (comment on `Store`: "all state is ephemeral; lost on process exit by design"). Artifacts are written under an `os.MkdirTemp("", "supremo-artifacts-*")` directory that `CloseWorkspace` removes.
+- `Store` holds state in memory. `OpenDurable(root, dataDir)` (used by the app) journals every mutation to `journal.jsonl` before applying it and replays it on open; see `journal.go`. Every new mutating method must call `s.journalLocked(kind, value, sync)` before changing memory and add a replay case in `applyRecordLocked`. All event writes go through `appendEventsLocked` (journal + `indexEventLocked`, which maintains the per-session and idempotency indexes). Durable artifacts live in the journal's `objects/` directory; `Open` alone uses a temp directory that `CloseWorkspace` removes.
 - `OpenContext` returns the same `*Store` for the same canonical root inside one process. Tests that open a workspace must close it with `state.CloseWorkspace(root)`, or later tests will share state.
-- Session metadata is persisted separately by `agent.Session.Save` to `<workspace>/.sessions/<id>.state.json` (`.session/` is legacy).
+- `agent.Session.Save` writes the session JSON through `Store.SaveSession`; with a durable store it is journaled like everything else. `ReplayState.Apply` folds one event incrementally and `sessionlog.LoadSince` reads only events after a store sequence; keep both equivalent to a full `Replay`.
 - In this codebase "durable" means appended to the event log before any side effect, under the store lock, with ordering by `Event.Sequence`.
 
 ## Event log rules

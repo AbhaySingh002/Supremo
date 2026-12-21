@@ -24,7 +24,7 @@ Load `supremo-project` first, plus `supremo-composition` when you register somet
 | `internal/tools/interaction/` | `ask_user_question` (through `questions.Service`) |
 | `internal/hostexec/` | `DecomposeCommand`, `SplitWords`, `QuoteArgs`, `BaseCommandName`, `WordString` (`mvdan.cc/sh/v3/syntax`), `Run` with `MaxOutputBytes = 1 MiB`, per-OS process handling |
 | `internal/runtime/hooks.go` | `HookSet`, `BeforeToolObserver` (non-nil `Result` skips dispatch, `Reused` marks a cache hit), `AfterToolObserver`, `UserInputObserver` |
-| `internal/capabilities/plan/` | `Guard` (Plan Mode BeforeTool policy, vets `execute_command` with `terminal.ValidateReadOnlyCommand`), `ExitPlanMode` tool, `PolicyPrompt` |
+| `internal/capabilities/plan/` | `Guard` (Plan Mode BeforeTool policy keyed on `tools.IsResearchOnly`, vets `execute_command` with `hostexec.ValidateReadOnlyCommand`; `tools.Manager` enforces the same check independently), `ExitPlanMode` tool, `PolicyPrompt` |
 | `internal/capabilities/observation/` | Reuses fresh read observations, records new ones |
 | `internal/capabilities/repeat/` | Detects repeated identical calls (`ToolCallFingerprint`) and feeds back warnings at thresholds |
 
@@ -70,7 +70,7 @@ In Plan Mode research, `execute_command` skips approval because the plan guard h
 
 ## Plan Mode command rules
 
-`terminal.ValidateReadOnlyCommand` parses the command with `mvdan.cc/sh/v3/syntax`. The rules are data in that file: `allowedBinaries` (search, inspection, filters, toolchains, shells), `blockedPagers`, `mutatingGitSubcommands`, and `mutatingGoSubcommands`, plus AST checks (`checkRedirect`, `checkCallExpr`) that reject unsafe redirections, any command substitution, and binaries invoked through `xargs` that are not on the allow list. Edit those maps rather than adding special cases elsewhere. When you add or loosen a rule, add a case to `validate_test.go` for the allowed form and for a mutation disguised as it.
+`hostexec.ValidateReadOnlyCommand` (`internal/hostexec/readonly.go`) parses the command with `mvdan.cc/sh/v3/syntax` and allows only what it can prove read-only: `inspectionBinaries`, per-binary rules in `checkArgv` (`find`/`fd`/`sort`/`sed`/`rg` flag checks, `readOnlyGitSubcommands`, `readOnlyGoSubcommands`), recursion into `sh -c` and `xargs` commands, and rejection of assignments, declarations, functions, expansions, command substitution, `>(…)`, and file redirection (only `/dev/null` and `2>&1`-style duplication). It gates Plan Mode and approval-free execution, so loosening it widens what runs without the user: add an allowed case and a disguised mutation to `readonly_test.go` for every change.
 
 ## Web safety
 

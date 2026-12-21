@@ -3,8 +3,10 @@ package sessionlog
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AbhaySingh002/supremo/internal/parser/models"
 	"github.com/AbhaySingh002/supremo/internal/state"
@@ -211,5 +213,66 @@ func TestRepairTailClosesInterruptedCompaction(t *testing.T) {
 	payload, ok = extra[0].Data.(CompactionPayload)
 	if !ok || payload.Status != "recovered-completed" || payload.Error != "" {
 		t.Fatalf("recovered compaction payload = %#v", extra[0].Data)
+	}
+}
+
+// Folding events one at a time must equal replaying the whole log, and must
+// stay linear: the agent applies every appended event this way.
+func TestIncrementalApplyMatchesReplayAndScalesLinearly(t *testing.T) {
+	var events []Record
+	seq := int64(0)
+	add := func(kind EventType, data any, message *models.Message) {
+		record, err := New(kind, data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seq++
+		record.Seq = seq
+		if message != nil {
+			record.Message, record.SurfaceOp = *message, &SurfaceOp{Kind: SurfaceAppend}
+		}
+		events = append(events, record)
+	}
+	for turn := 1; turn <= 2_000; turn++ {
+		add(EventTurnStart, TurnStartPayload{Turn: turn}, nil)
+		id := fmt.Sprintf("call-%d", turn)
+		add(EventAssistantMessage, nil, &models.Message{Role: models.RoleAssistant, ToolCalls: []models.ToolCall{{ID: id, Name: "read_file", Arguments: json.RawMessage(`{}`)}}})
+		add(EventToolCall, ToolCallPayload{Turn: turn, CallID: id, Tool: "read_file"}, nil)
+		if turn%3 != 0 { // leave every third call open
+			add(EventToolResult, nil, &models.Message{Role: models.RoleTool, ToolCallID: id, Content: "ok"})
+		}
+		if turn%500 == 0 {
+			add(EventPlanMode, PlanModePayload{Active: turn%1000 == 0}, nil)
+		}
+		add(EventTurnEnd, TurnEndPayload{Turn: turn}, nil)
+	}
+
+	start := time.Now()
+	var incremental ReplayState
+	for _, event := range events {
+		if err := incremental.Apply(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("folding %d events took %v; Apply must be incremental", len(events), elapsed)
+	}
+	full, err := Replay(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(incremental.PendingToolCalls) != len(full.PendingToolCalls) || len(incremental.DispatchedToolCallIDs) != len(full.DispatchedToolCallIDs) ||
+		incremental.PlanModeActive != full.PlanModeActive || incremental.ActiveTurn != full.ActiveTurn || len(incremental.Events) != len(full.Events) ||
+		len(incremental.Surface.Nodes()) != len(full.Surface.Nodes()) {
+		t.Fatalf("incremental and full replay differ: pending %d/%d dispatched %d/%d plan %v/%v", len(incremental.PendingToolCalls), len(full.PendingToolCalls),
+			len(incremental.DispatchedToolCallIDs), len(full.DispatchedToolCallIDs), incremental.PlanModeActive, full.PlanModeActive)
+	}
+	for i := range full.PendingToolCalls {
+		if incremental.PendingToolCalls[i].ID != full.PendingToolCalls[i].ID {
+			t.Fatalf("pending order differs at %d", i)
+		}
+	}
+	if len(full.PendingToolCalls) != 666 || !full.PlanModeActive {
+		t.Fatalf("fixture expectations: pending=%d plan=%v", len(full.PendingToolCalls), full.PlanModeActive)
 	}
 }

@@ -148,9 +148,18 @@ func (m *Manager) Execute(
 		return result, nil
 	}
 	if IsResearchOnly(ctx) {
-		// execute_command is vetted command-by-command by the Plan Mode guard;
-		// here it only needs to pass the read-only context gate below.
-		if name != "execute_command" && !desc.PlanningSafe() {
+		if name == "execute_command" {
+			if err := researchCommandError(input); err != nil {
+				logging.Warn("Command denied during plan research: %v", err)
+				result := BuildToolResult(false, "Command denied in Plan Mode (read-only): "+err.Error()+". Use read-only inspection commands such as rg, grep, find, ls, cat, sed -n 'A,Bp', or git status/diff/log/show.", nil)
+				result.Status = ToolStatusDenied
+				result.Retryable = true
+				result.Error = &ToolError{Class: ErrorClassPermission, Message: result.Message}
+				m.record(ctx, name, "denied", result.Message, renderToolCall(name, input), "")
+				recordLifecycle(ctx, Lifecycle{Tool: name, Status: "denied", Input: input, Result: result, Arguments: renderToolCall(name, input)})
+				return result, nil
+			}
+		} else if !desc.PlanningSafe() {
 			logging.Warn("Tool execution denied during plan research (not safe: tool=%s)", name)
 			err := classify(ErrorClassPermission, fmt.Errorf("tool %q is not allowed during local plan research", name))
 			recordLifecycle(ctx, Lifecycle{Tool: name, Status: "denied", Input: input, Error: err})
@@ -173,7 +182,9 @@ func (m *Manager) Execute(
 		return nil, err
 	}
 
-	if IsDryRun(ctx) && desc.RequiresApproval {
+	// Dry runs fake every approval-gated action except read-only commands,
+	// which are safe to run for real and give the model actual evidence.
+	if IsDryRun(ctx) && desc.RequiresApproval && !IsReadOnlyCommand(name, input) {
 		logging.Info("Tool dry-run (tool=%s args=%s)", name, arguments)
 		result := BuildToolResult(true, "Dry run: would execute "+renderToolCall(name, input), nil)
 		result.Status = ToolStatusDryRun
@@ -181,7 +192,20 @@ func (m *Manager) Execute(
 		recordLifecycle(ctx, Lifecycle{Tool: name, Status: "dry_run", Input: input, Result: result, Arguments: arguments, Access: desc.Access, SideEffect: desc.SideEffect, Family: desc.Family})
 		return result, nil
 	}
-	if RequiresApprovalFor(ctx, desc, input) {
+	requiresApproval := RequiresApprovalFor(ctx, desc, input)
+	if requiresApproval && IsDelegated(ctx) {
+		// A child agent has no user to ask: its approval request would never
+		// reach the interface and the child, and its parent, would wait
+		// forever. Deny instead so the child can hand the action back.
+		logging.Info("Tool denied for delegated run (needs approval): %s", name)
+		result := BuildToolResult(false, "This action needs the user's approval, and a subagent cannot ask the user. Do not retry it. Finish with a report that names the exact action you need (tool and arguments) so the parent agent can perform it with the user's approval.", nil)
+		result.Status = ToolStatusDenied
+		result.Error = &ToolError{Class: ErrorClassPermission, Message: result.Message}
+		m.record(ctx, name, "denied", result.Message, arguments, "")
+		recordLifecycle(ctx, Lifecycle{Tool: name, Status: "denied", Input: input, Result: result, Arguments: arguments})
+		return result, nil
+	}
+	if requiresApproval {
 		logging.Info("Tool approval requested (tool=%s args=%s)", name, arguments)
 		approvedInput, revised, err := m.waitForApproval(ctx, name, input)
 		if err != nil {

@@ -36,7 +36,7 @@ Lifecycle, stream chunks, retries, approvals, plans, todos, manifests, and compa
 3. `budget`: input budget = context limit (or `FallbackContextLimit`) minus output reserve minus safety reserve. Both reserves start at cold-start constants and grow to percentiles of the per-provider/model calibration samples.
 4. Select. The `execution` profile uses `selectForDecision`, which fills slots (control, constraints, focus, verified_fact, exact_source, feedback, conversation, tools). Other profiles use `selectCandidates`, honoring `OverflowPressure`.
 5. Fail if required control and state exceed the budget.
-6. `render`, append History, set `ActiveTools` and `ToolDefinitions`, and build an uncommitted `Manifest` (`SchemaVersion = 2`) with selected items, rejections, and tool-selection metrics.
+6. `render`, append History, set `ActiveTools` and `ToolDefinitions`, and build an uncommitted `Manifest` (`SchemaVersion = 2`) with selected items, rejections, and tool-selection metrics. `render` puts only control plus `stableSystemKinds` (project instructions, workspace, tool availability, accepted decisions) in `System` and everything per-step in `Prompt.Reminder`, so the system prompt stays byte-stable and prompt caches hit. `sectionHeader` marks project instructions and accepted decisions as instructions to follow and everything else as data. Keep anything that changes between steps out of `System`.
 
 `Prepare` must never write. `Commit` saves the manifest, working set, and trace, and the agent calls it only after pressure checks pass, immediately before dispatch.
 

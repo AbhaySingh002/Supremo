@@ -149,3 +149,56 @@ func TestToolResultPrunerSurfaceReplacementAndProvenance(t *testing.T) {
 		t.Fatalf("expected 0 prunes on second pass, got %d (err: %v)", count2, err2)
 	}
 }
+
+// Under pressure, large results older than the newest few are cleared to
+// their first line, and the recent evidence the model is working with stays
+// intact.
+func TestPrunerClearsOlderResultsAndKeepsRecentOnes(t *testing.T) {
+	root := t.TempDir()
+	store, err := state.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = state.CloseWorkspace(root) }()
+	session := &Session{ID: "prune-clear-test", Provider: "mock", Model: "m1"}
+	_ = session.AttachSurface(context.Background(), store)
+	seq := int64(0)
+	apply := func(event SessionEvent) {
+		event.Seq = seq
+		seq++
+		if err := persistSessionEvent(context.Background(), store, session.ID, event); err != nil {
+			t.Fatal(err)
+		}
+		if err := session.applyEvent(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(SessionEvent{Type: EventUserMessage, Message: models.Message{Role: models.RoleUser, Content: "inspect"}})
+	const results = 8
+	for i := 0; i < results; i++ {
+		id := string(rune('a' + i))
+		apply(SessionEvent{Type: EventAssistantMessage, Message: models.Message{Role: models.RoleAssistant, ToolCalls: []models.ToolCall{{ID: id, Name: "read_file", Arguments: []byte(`{}`)}}}})
+		apply(SessionEvent{Type: EventToolResult, Message: models.Message{Role: models.RoleTool, ToolCallID: id, ToolName: "read_file",
+			Content: "file_" + id + ".go lines 1-200 of 200\n" + strings.Repeat("source line\n", 300)}})
+	}
+
+	count, err := NewToolResultPruner().Prune(context.Background(), store, session)
+	if err != nil || count != results-keepRecentToolResults {
+		t.Fatalf("cleared %d results (err=%v), want %d", count, err, results-keepRecentToolResults)
+	}
+	var toolMessages []models.Message
+	for _, message := range session.DeriveMessages() {
+		if message.Role == models.RoleTool {
+			toolMessages = append(toolMessages, message)
+		}
+	}
+	for i, message := range toolMessages {
+		cleared := strings.Contains(message.Content, ClearedMarker)
+		if old := i < results-keepRecentToolResults; old != cleared {
+			t.Fatalf("result %d cleared=%v, want %v", i, cleared, old)
+		}
+		if cleared && !strings.HasPrefix(message.Content, "file_") {
+			t.Fatalf("a cleared result keeps its header line: %q", message.Content)
+		}
+	}
+}

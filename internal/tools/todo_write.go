@@ -17,7 +17,9 @@ type TodoWrite struct {
 func (*TodoWrite) Name() string { return "todo_write" }
 
 func (*TodoWrite) Description() string {
-	return "Replaces the TODO checklist with an updated list. Send the entire list each time; keep at most one item in_progress."
+	return "Maintains the visible checklist for multi-step work. Use it when a task has three or more distinct steps; skip it for a single quick change or a question. " +
+		"Send the entire list every time, keep exactly one item in_progress while working, and mark an item completed only after it is actually done and verified. " +
+		"Update it as you go so the user can follow progress."
 }
 
 func (*TodoWrite) Schema() any {

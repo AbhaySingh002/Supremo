@@ -49,6 +49,9 @@ func (s *Store) SaveDocument(_ context.Context, input DocumentInput) (Document, 
 		Payload: payload, Provenance: input.Provenance, Version: version,
 		CreatedAt: createdAt, UpdatedAt: time.Now().UTC(),
 	}
+	if err := s.journalLocked(recordDocument, doc, false); err != nil {
+		return Document{}, err
+	}
 	s.documents[key] = doc
 	return doc, nil
 }
@@ -105,10 +108,15 @@ func (s *Store) PutArtifact(_ context.Context, input ArtifactInput) (Artifact, e
 	if s.artifacts == nil {
 		return Artifact{}, errors.New("store closed")
 	}
+	if err := s.journalLocked(recordArtifact, artifact, false); err != nil {
+		return Artifact{}, err
+	}
 	s.artifacts[hash] = artifact
 	if input.Event.Type != "" {
 		event := s.createEventLocked(input.Event)
-		s.events = append(s.events, event)
+		if err := s.appendEventsLocked(event); err != nil {
+			return Artifact{}, err
+		}
 		s.publishCommittedLocked([]Event{event})
 	}
 	return artifact, nil
@@ -211,7 +219,6 @@ func (s *Store) ObserveFile(_ context.Context, input FileObservation) (FileVersi
 		if err != nil {
 			return FileVersion{}, err
 		}
-		s.files[path] = fileID
 	}
 	id, err := newID()
 	if err != nil {
@@ -229,13 +236,21 @@ func (s *Store) ObserveFile(_ context.Context, input FileObservation) (FileVersi
 		if _, err := s.writeObject(version.Hash, input.Data); err != nil {
 			return FileVersion{}, err
 		}
-		s.artifacts[version.Hash] = Artifact{
+		artifact := Artifact{
 			Hash: version.Hash, Size: version.Size,
 			ContentType: "application/octet-stream", Origin: "file:" + path,
 			CreatedAt: time.Now().UTC(),
 		}
+		if err := s.journalLocked(recordArtifact, artifact, false); err != nil {
+			return FileVersion{}, err
+		}
+		s.artifacts[version.Hash] = artifact
 		version.ArtifactID = version.Hash
 	}
+	if err := s.journalLocked(recordFileVersion, fileVersionRecord{Path: path, FileID: fileID, Version: version}, false); err != nil {
+		return FileVersion{}, err
+	}
+	s.files[path] = fileID
 	s.fileVersions[path] = append(s.fileVersions[path], version)
 	return version, nil
 }
@@ -261,14 +276,25 @@ func (s *Store) RenameFile(_ context.Context, input FileRename) error {
 	if existingID := s.files[newPath]; existingID != "" && existingID != fileID {
 		return ErrConflict
 	}
+	if err := s.journalLocked(recordFileRename, fileRenameRecord{OldPath: oldPath, NewPath: newPath}, false); err != nil {
+		return err
+	}
+	s.renameFileLocked(oldPath, newPath)
+	return nil
+}
+
+// renameFileLocked moves a file's identity and version history to newPath.
+func (s *Store) renameFileLocked(oldPath, newPath string) {
+	fileID := s.files[oldPath]
+	if fileID == "" {
+		return
+	}
 	s.files[newPath] = fileID
 	delete(s.files, oldPath)
-	// Move version history to new path key
 	if versions := s.fileVersions[oldPath]; len(versions) > 0 {
 		s.fileVersions[newPath] = append(s.fileVersions[newPath], versions...)
 		delete(s.fileVersions, oldPath)
 	}
-	return nil
 }
 
 func (s *Store) FileVersions(_ context.Context, path string) ([]FileVersion, error) {

@@ -2,7 +2,9 @@ package hostexec
 
 import (
 	"fmt"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -78,42 +80,60 @@ func SplitWords(input string) []string {
 }
 
 // DecomposeCommand normalizes a command and args. If args is empty and the command
-// is a single compound statement (e.g. "git status --short"), it decomposes it into
+// is a single simple statement (e.g. "git status --short"), it decomposes it into
 // the binary command and separate arguments using the formal shell AST parser.
+// Any other command line (pipes, &&, redirects, expansions) runs through the
+// platform shell.
 func DecomposeCommand(command string, args []string) (string, []string, error) {
 	command = strings.TrimSpace(command)
 	if command == "" {
 		return "", nil, fmt.Errorf("command cannot be empty")
 	}
-	if len(args) > 0 || !strings.ContainsAny(command, " \t\n") {
+	if len(args) > 0 || !strings.ContainsAny(command, " \t\n;|&<>()$`") {
 		return command, args, nil
 	}
 
 	parser := syntax.NewParser(syntax.Variant(syntax.LangBash))
 	file, err := parser.Parse(strings.NewReader(command), "")
 	if err != nil || len(file.Stmts) != 1 {
-		return command, args, nil
+		bin, shellArgs := ShellInvocation(command)
+		return bin, shellArgs, nil
 	}
 
-	call, ok := file.Stmts[0].Cmd.(*syntax.CallExpr)
-	if !ok || len(call.Args) == 0 {
-		return command, args, nil
+	stmt := file.Stmts[0]
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 || len(call.Assigns) > 0 || len(stmt.Redirs) > 0 || stmt.Background || stmt.Negated {
+		bin, shellArgs := ShellInvocation(command)
+		return bin, shellArgs, nil
 	}
 
 	bin, ok := WordString(call.Args[0])
 	if !ok || bin == "" {
-		return command, args, nil
+		bin, shellArgs := ShellInvocation(command)
+		return bin, shellArgs, nil
 	}
 
 	parsedArgs := make([]string, 0, len(call.Args)-1)
 	for _, argWord := range call.Args[1:] {
 		val, ok := WordString(argWord)
 		if !ok {
-			return command, args, nil
+			bin, shellArgs := ShellInvocation(command)
+			return bin, shellArgs, nil
 		}
 		parsedArgs = append(parsedArgs, val)
 	}
 	return bin, parsedArgs, nil
+}
+
+// ShellInvocation runs a command line through the platform shell.
+func ShellInvocation(script string) (string, []string) {
+	if runtime.GOOS == "windows" {
+		return "cmd", []string{"/C", script}
+	}
+	if _, err := exec.LookPath("bash"); err == nil {
+		return "bash", []string{"-c", script}
+	}
+	return "sh", []string{"-c", script}
 }
 
 // BaseCommandName returns the normalized binary name without leading path.

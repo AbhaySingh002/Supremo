@@ -38,6 +38,12 @@ type ExecuteCommandOutput struct {
 
 type ExecuteCommand struct{}
 
+const (
+	// defaultCommandTimeout fits a typical test suite; 30 seconds cut many off.
+	defaultCommandTimeout = 120 * time.Second
+	maxCommandTimeout     = 600 * time.Second
+)
+
 func (t *ExecuteCommand) Name() string {
 	return "execute_command"
 }
@@ -45,7 +51,10 @@ func (t *ExecuteCommand) Name() string {
 func (t *ExecuteCommand) Capabilities() tools.CapabilitySet { return tools.CapabilityExecuteProcess }
 
 func (t *ExecuteCommand) Description() string {
-	return "Executes a command; returns bounded stdout and stderr. Use for Git, builds, tests, and discovery. Supports chaining via bash -c."
+	return "Runs a shell command in the workspace and returns its exit code, stdout, and stderr. Use it for git, builds, tests, formatters, and package managers; search with grep and glob instead. " +
+		"Pass a full command line as command (pipes, && and redirects work, e.g. `go test ./... 2>&1 | tail -40`), or a program in command plus args. " +
+		"Read-only inspection commands run without approval; anything that changes files or runs code may ask the user first. " +
+		"The default timeout is 120 seconds (maximum 600); raise timeout for long test suites or builds."
 }
 
 func (t *ExecuteCommand) Schema() any {
@@ -54,12 +63,12 @@ func (t *ExecuteCommand) Schema() any {
 		"properties": map[string]any{
 			"command": map[string]any{
 				"type":        "string",
-				"description": "The command to execute (e.g., 'bash', 'go', 'npm', 'python')",
+				"description": "A full command line, e.g. `git status --short` or `go test ./internal/... 2>&1 | tail -40`, or a program name when args is set",
 			},
 			"args": map[string]any{
 				"type":        "array",
 				"items":       map[string]any{"type": "string"},
-				"description": "Arguments to pass to the command",
+				"description": "Optional arguments when command is a single program; omit when command is a full command line",
 			},
 			"directory": map[string]any{
 				"type":        "string",
@@ -67,7 +76,7 @@ func (t *ExecuteCommand) Schema() any {
 			},
 			"timeout": map[string]any{
 				"type":        "integer",
-				"description": "Timeout in seconds (default: 30)",
+				"description": "Timeout in seconds (default 120, maximum 600)",
 			},
 			"environment": map[string]any{
 				"type":                 "object",
@@ -91,10 +100,9 @@ func (t *ExecuteCommand) Execute(ctx context.Context, input any) (*tools.ToolRes
 		return tools.BuildToolResult(false, err.Error(), nil), nil
 	}
 
-	// Set default timeout
-	timeout := 30 * time.Second
+	timeout := defaultCommandTimeout
 	if parsed.Timeout > 0 {
-		timeout = time.Duration(parsed.Timeout) * time.Second
+		timeout = min(time.Duration(parsed.Timeout)*time.Second, maxCommandTimeout)
 	}
 
 	// Create command with context for timeout

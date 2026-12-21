@@ -73,6 +73,8 @@ func (r *RuntimeConfig) addUsage(usage Usage) {
 	defer r.mu.Unlock()
 	r.usage.InputTokens += usage.InputTokens
 	r.usage.OutputTokens += usage.OutputTokens
+	r.usage.CacheReadTokens += usage.CacheReadTokens
+	r.usage.CacheWriteTokens += usage.CacheWriteTokens
 	if usage.CostUSD != nil {
 		if r.usage.CostUSD == nil {
 			cost := 0.0

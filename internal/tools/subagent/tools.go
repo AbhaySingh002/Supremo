@@ -3,6 +3,8 @@ package subagent
 import (
 	"context"
 	"errors"
+	"fmt"
+	"time"
 
 	"github.com/AbhaySingh002/supremo/internal/agent"
 	"github.com/AbhaySingh002/supremo/internal/tools"
@@ -12,7 +14,10 @@ type Start struct{ Manager *agent.SubagentManager }
 
 func (*Start) Name() string { return "subagent" }
 func (*Start) Description() string {
-	return "Delegates a standalone task to an isolated child session. Scope: local_read for inspection or execution."
+	return "Delegates a self-contained task to a child agent with its own fresh context, so broad searches and side investigations do not fill yours. " +
+		"Write prompt as a complete brief (the child does not see this conversation) and ask for a concise report with file:line references. " +
+		"Use scope local_read for research and execution only for work that must change files. " +
+		"By default the call waits and returns the child's report; several delegations in one step run in parallel. Set run_in_background to keep working and collect the report later with wait_agent."
 }
 func (*Start) Capabilities() tools.CapabilitySet { return tools.CapabilityUseNetwork }
 func (*Start) Schema() any {
@@ -22,7 +27,7 @@ func (*Start) Schema() any {
 			"label":             map[string]any{"type": "string", "description": "Short durable label for the child"},
 			"prompt":            map[string]any{"type": "string", "description": "Complete standalone task; the child does not inherit parent conversation history"},
 			"scope":             map[string]any{"type": "string", "enum": []string{"local_read", "execution"}},
-			"run_in_background": map[string]any{"type": "boolean", "description": "Return after durable queue acceptance; defaults to true"},
+			"run_in_background": map[string]any{"type": "boolean", "description": "Return immediately and collect the report later with wait_agent. Default false: wait and return the child's report."},
 		},
 		"required": []string{"label", "prompt", "scope"},
 	}
@@ -40,18 +45,26 @@ func (t *Start) Execute(ctx context.Context, input any) (*tools.ToolResult, erro
 	if err := tools.ParseInput(input, &args); err != nil {
 		return nil, err
 	}
+	// Blocking is the model-facing default: polling wait_agent costs the parent
+	// extra steps, and parallel delegations already run concurrently.
+	background := args.RunInBackground != nil && *args.RunInBackground
 	run, err := t.Manager.Start(ctx, agent.SubagentRequest{
 		ParentSessionID: callerSession(ctx), Label: args.Label, Prompt: args.Prompt,
-		Scope: agent.SubagentScope(args.Scope), RunInBackground: args.RunInBackground,
+		Scope: agent.SubagentScope(args.Scope), RunInBackground: &background,
 	})
 	if err != nil {
 		return nil, err
 	}
-	message := "started subagent " + run.AgentID
-	if args.RunInBackground != nil && !*args.RunInBackground {
-		message = run.Output
+	if background {
+		return tools.BuildSerializedToolResult(true, "started subagent "+run.AgentID+"; collect its report with wait_agent", run), nil
 	}
-	return tools.BuildSerializedToolResult(true, message, run), nil
+	// The report is the message; data carries identity only, so the output is
+	// not shown to the model twice.
+	data := map[string]any{"agent_id": run.AgentID, "status": run.Status}
+	if run.Error != "" {
+		data["error"] = run.Error
+	}
+	return tools.BuildToolResult(run.Status == "completed", run.Output, data), nil
 }
 
 type List struct{ Manager *agent.SubagentManager }
@@ -112,20 +125,39 @@ func (*Wait) Description() string {
 	return "Wait for a direct child's queued run, or read its latest durable result when already settled."
 }
 func (*Wait) Capabilities() tools.CapabilitySet { return tools.CapabilityUseNetwork }
+
+// Default and maximum time wait_agent blocks before reporting that the child
+// is still running, so a slow child cannot hold the parent's turn forever.
+const (
+	defaultWaitTimeout = 5 * time.Minute
+	maxWaitTimeout     = 30 * time.Minute
+)
+
 func (*Wait) Schema() any {
 	return map[string]any{"type": "object", "properties": map[string]any{
 		"agent_id": map[string]any{"type": "string"}, "message_id": map[string]any{"type": "string"},
+		"timeout_seconds": map[string]any{"type": "integer", "description": "How long to wait before returning while the child is still running (default 300, max 1800)"},
 	}, "required": []string{"agent_id"}}
 }
 func (t *Wait) Execute(ctx context.Context, input any) (*tools.ToolResult, error) {
 	var args struct {
-		AgentID   string `json:"agent_id"`
-		MessageID string `json:"message_id,omitempty"`
+		AgentID        string `json:"agent_id"`
+		MessageID      string `json:"message_id,omitempty"`
+		TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
 	}
 	if err := tools.ParseInput(input, &args); err != nil {
 		return nil, err
 	}
-	run, err := t.Manager.Wait(ctx, callerSession(ctx), args.AgentID, args.MessageID)
+	timeout := defaultWaitTimeout
+	if args.TimeoutSeconds > 0 {
+		timeout = min(time.Duration(args.TimeoutSeconds)*time.Second, maxWaitTimeout)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	run, err := t.Manager.Wait(waitCtx, callerSession(ctx), args.AgentID, args.MessageID)
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return tools.BuildToolResult(true, fmt.Sprintf("Subagent %s is still running after %s. Call wait_agent again to keep waiting, or interrupt_agent to stop it.", args.AgentID, timeout), map[string]any{"agent_id": args.AgentID, "status": "running"}), nil
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -100,9 +101,21 @@ func (a *Agent) drive() {
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		out := a.runTurn(ctx, req)
-		req.complete(out)
+		req.complete(a.runTurnRecovered(ctx, req))
 	}
+}
+
+// runTurnRecovered runs one turn on the driver goroutine. A panic ends that
+// turn with an error instead of crashing the process and leaving the caller
+// blocked on req.wait; the next turn's tail repair closes open tool calls.
+func (a *Agent) runTurnRecovered(ctx context.Context, req *TurnRequest) (out TurnResult) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			logging.Error("Turn panicked: %v\n%s", recovered, debug.Stack())
+			out = TurnResult{Err: fmt.Errorf("internal error: %v", recovered)}
+		}
+	}()
+	return a.runTurn(ctx, req)
 }
 
 func (a *Agent) stopIfIdle() bool {

@@ -19,7 +19,7 @@ Load `supremo-project` first. `internal/agent` is the only package that may adva
 | `token_meter.go` | `TokenMeter`, `EstimateTokens`, `EstimateMessageTokens` |
 | `pressure.go`, `pruner.go`, `compaction.go` | `RealContextPressureManager` (`DefaultThresholdRatio = 0.80`), `ToolResultPruner` (`PruneThresholdChars = 8192`), `CompactionEngine`, `SelectCompactionRange`, `balanceToolBoundary` |
 | `context_builder.go` | `RealContextBuilder` adapts `context.Compiler`; reads `SUPREMO.md` or else `AGENTS.md` once at construction, only when trusted |
-| `session.go`, `surface.go` | `Session` JSON (`.sessions/<id>.state.json`), plan-mode flag, `AttachSurface`, `PullSurface`, `DeriveMessages` |
+| `session.go`, `surface.go` | `Session` JSON (saved through the store), plan-mode flag (`json:"-"`, folded from events: read it from the live session or `tools.IsResearchOnly`, never from stored JSON), `AttachSurface`, incremental `PullSurface`, `DeriveMessages` |
 | `durable_memory.go`, `transcript.go` | `DurableMemory` (`TranscriptStore`): appends messages and harness events to `state.Store`, legacy import |
 | `state_recorder.go` | Tool lifecycle to durable observations and workspace snapshots |
 | `working_memory.go`, `observation.go`, `todo.go` | Structured focus, evidence, and failures; tool observations; todo state |

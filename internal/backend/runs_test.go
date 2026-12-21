@@ -35,7 +35,7 @@ func backendTestStore(t *testing.T) (*state.Store, string) {
 
 func TestSubmitPromptIsDurableAndIdempotentBeforeDispatch(t *testing.T) {
 	store, _ := backendTestStore(t)
-	service := &Service{store: store, started: true, ctx: context.Background(), workers: map[string]bool{"chat": true}, active: make(map[string]string)}
+	service := &Service{store: store, started: true, ctx: context.Background(), workers: map[string]bool{"chat": true}, active: make(map[string]activeRun)}
 	request := api.SubmitPromptRequest{SessionID: "chat", Prompt: "inspect the repository", IdempotencyKey: "request-1"}
 	first, err := service.SubmitPrompt(context.Background(), request)
 	if err != nil {
@@ -68,7 +68,7 @@ func TestSubmitPromptIsDurableAndIdempotentBeforeDispatch(t *testing.T) {
 
 func TestRecoveryCompletesOnlyCorrelatedFinishedTurn(t *testing.T) {
 	store, _ := backendTestStore(t)
-	service := &Service{store: store, ctx: context.Background(), workers: make(map[string]bool), active: make(map[string]string)}
+	service := &Service{store: store, ctx: context.Background(), workers: make(map[string]bool), active: make(map[string]activeRun)}
 	meta := sessionlog.EventMeta{CorrelationID: "run-1", CausationID: "message-1"}
 	if _, err := service.appendRecord(context.Background(), "chat", sessionlog.EventRunQueued, sessionlog.RunQueuedPayload{
 		RunID: "run-1", MessageID: "message-1", Content: "hello", RequestDigest: "digest",

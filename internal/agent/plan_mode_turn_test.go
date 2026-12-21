@@ -32,6 +32,7 @@ func TestPlanModeContextBuilderInjectsPolicy(t *testing.T) {
 		contextcompiler.New(store),
 		func() int { return 32768 },
 		true,
+		"",
 	)
 	if err != nil {
 		t.Fatal(err)

@@ -125,7 +125,7 @@ func (s *Service) ProviderUsage(_ context.Context) (api.Usage, error) {
 		return api.Usage{}, apiError(api.CodeBusy, "provider runtime is unavailable", true)
 	}
 	usage, metadata := runtime.Usage(), runtime.Metadata()
-	result := api.Usage{InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CostUSD: usage.CostUSD, ContextLimit: runtime.ContextLimit()}
+	result := api.Usage{InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CostUSD: usage.CostUSD, ContextLimit: runtime.ContextLimit(), CacheReadTokens: usage.CacheReadTokens}
 	if metadata.Account != nil {
 		total, used, remaining := metadata.Account.TotalCredits, metadata.Account.TotalUsage, metadata.Account.TotalCredits-metadata.Account.TotalUsage
 		result.TotalCredits, result.CreditsUsed, result.CreditsRemain = &total, &used, &remaining

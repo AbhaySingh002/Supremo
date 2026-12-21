@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"strings"
 	"time"
 
 	"github.com/AbhaySingh002/supremo/internal/agent"
 	"github.com/AbhaySingh002/supremo/internal/api"
+	"github.com/AbhaySingh002/supremo/internal/logging"
 	"github.com/AbhaySingh002/supremo/internal/sessionlog"
 	"github.com/AbhaySingh002/supremo/internal/state"
 	"github.com/AbhaySingh002/supremo/internal/storage"
@@ -114,57 +116,130 @@ func (s *Service) ensureWorker(sessionID string) {
 	go s.work(sessionID)
 }
 
+// activeRun is the run a session worker is executing and the cancel function
+// of the context the backend owns for it.
+type activeRun struct {
+	runID  string
+	cancel context.CancelFunc
+}
+
 func (s *Service) work(sessionID string) {
 	defer s.wg.Done()
-	defer func() {
-		s.mu.Lock()
-		delete(s.workers, sessionID)
-		delete(s.active, sessionID)
-		s.mu.Unlock()
-	}()
 	for {
-		queued, ok, err := s.firstPendingRun(s.ctx, sessionID)
-		if err != nil || !ok || s.ctx.Err() != nil {
+		queued, runCtx, ok := s.claimNextRun(sessionID)
+		if !ok {
 			return
 		}
-		meta := sessionlog.EventMeta{CorrelationID: queued.RunID, CausationID: queued.MessageID}
-		if _, err := s.appendRecord(s.ctx, sessionID, sessionlog.EventRunStart, sessionlog.RunStartPayload{RunID: queued.RunID, MessageID: queued.MessageID}, meta); err != nil {
-			return
-		}
-		s.mu.Lock()
-		s.active[sessionID] = queued.RunID
-		s.mu.Unlock()
-
-		runCtx := sessionlog.WithEventMeta(s.ctx, meta)
-		session, loadErr := agent.LoadSession(s.workspace, sessionID)
-		var output string
-		runErr := loadErr
-		if runErr == nil {
-			output, runErr = s.runtimes.RunAccepted(runCtx, session, agent.RunRequest{RunID: queued.RunID, MessageID: queued.MessageID, Content: queued.Content})
-		}
-		status := "completed"
-		if runErr != nil {
-			status = "failed"
-			if errors.Is(runErr, context.Canceled) {
-				status = "cancelled"
-			}
-		}
-		errorText := ""
-		if runErr != nil {
-			errorText = runErr.Error()
-		}
-		terminalCtx, cancel := context.WithTimeout(context.WithoutCancel(runCtx), 2*time.Second)
-		_, endErr := s.appendRecord(terminalCtx, sessionID, sessionlog.EventRunEnd, sessionlog.RunEndPayload{
-			RunID: queued.RunID, MessageID: queued.MessageID, Status: status, Output: output, Error: errorText,
-		}, meta)
-		cancel()
-		s.mu.Lock()
-		delete(s.active, sessionID)
-		s.mu.Unlock()
-		if endErr != nil {
+		if !s.execute(runCtx, sessionID, queued) {
+			s.releaseWorker(sessionID)
 			return
 		}
 	}
+}
+
+// claimNextRun starts the oldest queued run, or releases the worker slot when
+// none is left. run/start is appended under s.lifecycle so a concurrent
+// CancelRun either ends the queued run first or sees it started and active.
+// The slot is released only after re-checking the queue under s.mu, the lock
+// ensureWorker takes, so a prompt queued concurrently is never stranded.
+func (s *Service) claimNextRun(sessionID string) (sessionlog.RunQueuedPayload, context.Context, bool) {
+	for {
+		if s.ctx.Err() != nil {
+			s.releaseWorker(sessionID)
+			return sessionlog.RunQueuedPayload{}, nil, false
+		}
+		s.lifecycle.Lock()
+		queued, ok, err := s.firstPendingRun(s.ctx, sessionID)
+		if err == nil && ok {
+			meta := sessionlog.EventMeta{CorrelationID: queued.RunID, CausationID: queued.MessageID, IdempotencyKey: "run.start:" + queued.RunID}
+			_, err = s.appendRecord(s.ctx, sessionID, sessionlog.EventRunStart, sessionlog.RunStartPayload{RunID: queued.RunID, MessageID: queued.MessageID}, meta)
+			if err == nil {
+				runCtx, cancel := context.WithCancel(s.ctx)
+				s.mu.Lock()
+				s.active[sessionID] = activeRun{runID: queued.RunID, cancel: cancel}
+				s.mu.Unlock()
+				s.lifecycle.Unlock()
+				return queued, runCtx, true
+			}
+		}
+		s.lifecycle.Unlock()
+		if err != nil {
+			logging.Error("Session %s worker stopped: %v", sessionID, err)
+			s.releaseWorker(sessionID)
+			return sessionlog.RunQueuedPayload{}, nil, false
+		}
+		s.mu.Lock()
+		_, pending, err := s.firstPendingRun(s.ctx, sessionID)
+		if err != nil || !pending {
+			delete(s.workers, sessionID)
+			s.mu.Unlock()
+			if err != nil {
+				logging.Error("Session %s worker stopped: %v", sessionID, err)
+			}
+			return sessionlog.RunQueuedPayload{}, nil, false
+		}
+		s.mu.Unlock()
+	}
+}
+
+func (s *Service) releaseWorker(sessionID string) {
+	s.mu.Lock()
+	delete(s.workers, sessionID)
+	s.mu.Unlock()
+}
+
+// execute runs one claimed run and records its terminal state. It reports
+// false when the terminal event could not be stored, since continuing would
+// pick the same run again.
+func (s *Service) execute(runCtx context.Context, sessionID string, queued sessionlog.RunQueuedPayload) bool {
+	meta := sessionlog.EventMeta{CorrelationID: queued.RunID, CausationID: queued.MessageID}
+	output, runErr := s.runAccepted(sessionlog.WithEventMeta(runCtx, meta), sessionID, queued)
+	status := "completed"
+	errorText := ""
+	if runErr != nil {
+		status = "failed"
+		if errors.Is(runErr, context.Canceled) || runCtx.Err() != nil {
+			status = "cancelled"
+		}
+		errorText = runErr.Error()
+	}
+	terminalCtx, cancel := context.WithTimeout(context.WithoutCancel(runCtx), 2*time.Second)
+	endMeta := meta
+	endMeta.IdempotencyKey = "run.end:" + queued.RunID
+	_, endErr := s.appendRecord(terminalCtx, sessionID, sessionlog.EventRunEnd, sessionlog.RunEndPayload{
+		RunID: queued.RunID, MessageID: queued.MessageID, Status: status, Output: output, Error: errorText,
+	}, endMeta)
+	cancel()
+	s.mu.Lock()
+	if run, ok := s.active[sessionID]; ok && run.runID == queued.RunID {
+		run.cancel()
+		delete(s.active, sessionID)
+	}
+	s.mu.Unlock()
+	if endErr != nil {
+		logging.Error("Session %s run %s: record terminal state: %v", sessionID, queued.RunID, endErr)
+		return false
+	}
+	return true
+}
+
+// runAccepted executes a run and turns a panic into a failed run, so one bad
+// run cannot take down every session in the process.
+func (s *Service) runAccepted(ctx context.Context, sessionID string, queued sessionlog.RunQueuedPayload) (output string, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			logging.Error("Session %s run %s panicked: %v\n%s", sessionID, queued.RunID, recovered, debug.Stack())
+			err = fmt.Errorf("internal error: %v", recovered)
+		}
+	}()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	session, err := agent.LoadSession(s.workspace, sessionID)
+	if err != nil {
+		return "", err
+	}
+	return s.runtimes.RunAccepted(ctx, session, agent.RunRequest{RunID: queued.RunID, MessageID: queued.MessageID, Content: queued.Content})
 }
 
 func (s *Service) appendRecord(ctx context.Context, sessionID string, kind sessionlog.EventType, data any, meta sessionlog.EventMeta) (state.Event, error) {
@@ -205,26 +280,36 @@ func (s *Service) CancelRun(ctx context.Context, request api.CancelRunRequest) (
 	if err := s.ready(); err != nil {
 		return api.Run{}, apiError(api.CodeBusy, err.Error(), true)
 	}
+	// Serialized with claimNextRun: a queued run is either cancelled here
+	// before it starts, or seen as started and cancelled through its context.
+	s.lifecycle.Lock()
 	queued, started, ended, err := s.findRun(ctx, request.SessionID, request.RunID)
 	if err != nil {
+		s.lifecycle.Unlock()
 		return api.Run{}, err
 	}
 	if ended != nil {
+		s.lifecycle.Unlock()
 		return runDTO(request.SessionID, *ended), nil
 	}
-	meta := sessionlog.EventMeta{CorrelationID: queued.RunID, CausationID: queued.MessageID}
 	if !started {
+		meta := sessionlog.EventMeta{CorrelationID: queued.RunID, CausationID: queued.MessageID, IdempotencyKey: "run.end:" + queued.RunID}
 		end := sessionlog.RunEndPayload{RunID: queued.RunID, MessageID: queued.MessageID, Status: "cancelled"}
-		if _, err := s.appendRecord(ctx, request.SessionID, sessionlog.EventRunEnd, end, meta); err != nil {
+		_, err := s.appendRecord(ctx, request.SessionID, sessionlog.EventRunEnd, end, meta)
+		s.lifecycle.Unlock()
+		if err != nil {
 			return api.Run{}, err
 		}
 		return runDTO(request.SessionID, end), nil
 	}
 	s.mu.Lock()
-	active := s.active[request.SessionID] == request.RunID
+	run, active := s.active[request.SessionID]
+	if active && run.runID == request.RunID {
+		run.cancel()
+	}
 	s.mu.Unlock()
-	if active {
-		s.runtimes.CancelSession(request.SessionID)
+	s.lifecycle.Unlock()
+	if active && run.runID == request.RunID {
 		return api.Run{RunID: queued.RunID, MessageID: queued.MessageID, SessionID: request.SessionID, Status: "cancelling"}, nil
 	}
 	return api.Run{}, apiError(api.CodeConflict, "run is not active", false)

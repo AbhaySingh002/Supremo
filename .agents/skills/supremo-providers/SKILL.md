@@ -32,6 +32,8 @@ Load `supremo-project` first. Providers translate wire protocols into provider-n
 - Streaming emits reasoning and text deltas in order.
 - `max_tokens` truncation discards an incomplete tool call (`Completion.Truncated()`).
 - Cancellation returns promptly with the context error.
+- Prompt caching (Anthropic): explicit `cache_control` breakpoints on the system block, the last tool, and the last conversation block; `Prompt.Reminder` goes after the breakpoint (`appendAnthropicReminder`) and other providers attach it to the final message (`appendReminder`). `Usage.InputTokens` is the full prompt size including cached tokens; cache reads and writes are reported separately. Consecutive tool results share one user message and carry `is_error`.
+- Shared HTTP streams are wrapped in `idleTimeoutBody` (`streamIdleTimeout`), so a silent stream fails as a transient `FailureTimeout` and is retried.
 
 Map HTTP and SDK errors to `ProviderFailure` codes: `AUTH`, `INVALID_CREDENTIAL`, `RATE_LIMIT`, `QUOTA`, `CONTEXT_WINDOW_EXCEEDED`, `EMPTY_RESPONSE`, `SERVER`, `TIMEOUT`, `TRANSPORT`, `ABORTED`, `INVALID_REQUEST`, `UNSUPPORTED_CONTENT`. The agent uses `IsTransient` to retry and `IsContextOverflow` to run durable context reduction before retrying. A cancelled context is never transient.
 

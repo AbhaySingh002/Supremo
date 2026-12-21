@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/AbhaySingh002/supremo/internal/logging"
@@ -236,7 +237,7 @@ func doJSONStreamWithHeaders(ctx context.Context, client *http.Client, endpoint,
 	}
 	if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
 		logging.Info("HTTP streaming connected (status=%d duration=%v)", resp.StatusCode, time.Since(start))
-		return resp.Body, resp.Header, nil
+		return newIdleTimeoutBody(resp.Body, streamIdleTimeout), resp.Header, nil
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
@@ -247,6 +248,46 @@ func doJSONStreamWithHeaders(ctx context.Context, client *http.Client, endpoint,
 	retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
 	statusErr := &httpStatusError{code: resp.StatusCode, status: resp.Status, body: strings.TrimSpace(string(data)), retryAfter: retryAfter}
 	return nil, nil, statusErr.AsProviderFailure()
+}
+
+// streamIdleTimeout fails a stream that stops sending bytes after its headers
+// arrived. The client has no whole-request timeout (long answers must not be
+// cut off), so without this a silent connection would hang the run.
+var streamIdleTimeout = 120 * time.Second
+
+// idleTimeoutBody closes the response body when no bytes arrive for timeout
+// and reports the resulting read error as a transient TIMEOUT failure, so the
+// retry policy resends the request.
+type idleTimeoutBody struct {
+	body    io.ReadCloser
+	timeout time.Duration
+	timer   *time.Timer
+	stalled atomic.Bool
+}
+
+func newIdleTimeoutBody(body io.ReadCloser, timeout time.Duration) *idleTimeoutBody {
+	b := &idleTimeoutBody{body: body, timeout: timeout}
+	b.timer = time.AfterFunc(timeout, func() {
+		b.stalled.Store(true)
+		_ = body.Close()
+	})
+	return b
+}
+
+func (b *idleTimeoutBody) Read(p []byte) (int, error) {
+	n, err := b.body.Read(p)
+	if n > 0 {
+		b.timer.Reset(b.timeout)
+	}
+	if err != nil && b.stalled.Load() {
+		return n, &ProviderFailure{Code: FailureTimeout, Message: fmt.Sprintf("provider stream stalled: no data for %s", b.timeout), Err: err}
+	}
+	return n, err
+}
+
+func (b *idleTimeoutBody) Close() error {
+	b.timer.Stop()
+	return b.body.Close()
 }
 
 // newHTTPClient creates an HTTP client configured for LLM streaming.

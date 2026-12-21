@@ -307,8 +307,7 @@ func TestManagerPlanResearchAllowsInspectionAndWeb(t *testing.T) {
 	if _, err := manager.Execute(ctx, "web_search", map[string]any{"query": "golang"}); err != nil || registered["web_search"].calls != 1 {
 		t.Fatalf("web_search was not allowed during plan research: err=%v calls=%d", err, registered["web_search"].calls)
 	}
-	// execute_command passes the research gate itself; the Plan Mode guard
-	// vets its command line (see capabilities/plan policy tests).
+	// Manager validates execute_command itself during plan research.
 	if _, err := manager.Execute(ctx, "execute_command", map[string]any{"command": "ls"}); err != nil || registered["execute_command"].calls != 1 {
 		t.Fatalf("execute_command was not allowed through plan research: err=%v calls=%d", err, registered["execute_command"].calls)
 	}
@@ -683,5 +682,108 @@ func awaitApproval(t *testing.T, manager *Manager, ctx context.Context, name str
 	}
 	if err := <-done; err != nil {
 		t.Fatalf("%s approval result: %v", name, err)
+	}
+}
+
+// Plan research must stay read-only even when no BeforeTool guard is wired:
+// Manager validates execute_command itself and fails closed.
+func TestManagerPlanResearchValidatesCommandsWithoutGuard(t *testing.T) {
+	registry := NewRegistry()
+	command := &managerTestTool{name: "execute_command", capabilities: CapabilityExecuteProcess}
+	if err := registry.Register(command); err != nil {
+		t.Fatal(err)
+	}
+	manager := NewManager(registry)
+	ctx := WithResearchOnly(WithApprovalMode(context.Background(), ApprovalStrict))
+
+	for _, input := range []map[string]any{
+		{"command": "rm", "args": []string{"-rf", "internal"}},
+		{"command": "rm -rf internal"},
+		{"command": "bash", "args": []string{"-c", "git status && rm -rf x"}},
+		{"command": "git", "args": []string{"diff"}, "environment": map[string]string{"GIT_EXTERNAL_DIFF": "sh -c x"}},
+		{"command": 42},
+	} {
+		result, err := manager.Execute(ctx, "execute_command", input)
+		if err != nil || result == nil || result.Status != ToolStatusDenied {
+			t.Fatalf("%v: want denied result, got %+v err=%v", input, result, err)
+		}
+	}
+	if command.calls != 0 {
+		t.Fatalf("a rejected command ran %d times", command.calls)
+	}
+
+	// A validated read-only command runs without an approval prompt even in strict mode.
+	done := make(chan error, 1)
+	go func() {
+		_, err := manager.Execute(ctx, "execute_command", map[string]any{"command": "git", "args": []string{"status", "--short"}})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil || command.calls != 1 {
+			t.Fatalf("read-only command: err=%v calls=%d", err, command.calls)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("read-only research command waited for approval")
+	}
+}
+
+// Commands the read-only validator accepts run without an approval prompt in
+// every mode, and really run during a dry run; anything else still asks.
+func TestManagerRunsReadOnlyCommandsWithoutApproval(t *testing.T) {
+	registry := NewRegistry()
+	command := &managerTestTool{name: "execute_command", capabilities: CapabilityExecuteProcess}
+	if err := registry.Register(command, ToolMetadata{CanonicalName: "execute_command", Family: "shell", Access: ToolAccessDestructive, SideEffect: ToolSideEffectProcess, RequiresApproval: true}); err != nil {
+		t.Fatal(err)
+	}
+	manager := NewManager(registry)
+	readOnly := map[string]any{"command": "git", "args": []string{"log", "--oneline", "-5"}}
+	for _, ctx := range []context.Context{
+		WithApprovalMode(context.Background(), ApprovalStrict),
+		WithDryRun(WithApprovalMode(context.Background(), ApprovalStrict), true),
+	} {
+		done := make(chan error, 1)
+		before := command.calls
+		go func() {
+			_, err := manager.Execute(ctx, "execute_command", readOnly)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err != nil || command.calls != before+1 {
+				t.Fatalf("read-only command did not run: err=%v calls=%d", err, command.calls)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("read-only command waited for approval")
+		}
+	}
+	awaitApproval(t, manager, WithApprovalMode(context.Background(), ApprovalStrict), "execute_command", map[string]any{"command": "rm", "args": []string{"-rf", "x"}})
+}
+
+// A child agent cannot prompt the user, so an approval-gated action is denied
+// immediately instead of waiting for an answer that never comes.
+func TestManagerDeniesApprovalGatedActionsInDelegatedRuns(t *testing.T) {
+	registry := NewRegistry()
+	write := &managerTestTool{name: "write_file", capabilities: CapabilityWriteWorkspace}
+	if err := registry.Register(write, ToolMetadata{CanonicalName: "write_file", Family: "filesystem", Access: ToolAccessWrite, SideEffect: ToolSideEffectWorkspace, RequiresApproval: true}); err != nil {
+		t.Fatal(err)
+	}
+	manager := NewManager(registry)
+	done := make(chan *ToolResult, 1)
+	go func() {
+		result, _ := manager.Execute(WithDelegated(WithApprovalMode(context.Background(), ApprovalStrict)), "write_file", map[string]any{})
+		done <- result
+	}()
+	select {
+	case result := <-done:
+		if result == nil || result.Status != ToolStatusDenied || write.calls != 0 || !strings.Contains(result.Message, "parent agent") {
+			t.Fatalf("delegated approval result = %+v calls=%d", result, write.calls)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("delegated run waited for an approval nobody can give")
+	}
+	// Without approval requirements (superman), delegated runs still act.
+	if _, err := manager.Execute(WithDelegated(WithApprovalMode(context.Background(), ApprovalSuperman)), "write_file", map[string]any{}); err != nil || write.calls != 1 {
+		t.Fatalf("superman delegated write: err=%v calls=%d", err, write.calls)
 	}
 }

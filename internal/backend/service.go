@@ -39,8 +39,9 @@ type Service struct {
 	cancel    context.CancelFunc
 	mu        sync.Mutex
 	admission sync.Mutex
+	lifecycle sync.Mutex // serializes run/start against cancelling a queued run
 	workers   map[string]bool
-	active    map[string]string
+	active    map[string]activeRun
 	started   bool
 	closed    bool
 	wg        sync.WaitGroup
@@ -52,7 +53,7 @@ func New(workspace, version string, store *state.Store, runtimes *agent.RuntimeM
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{workspace: workspace, version: version, store: store, runtimes: runtimes, subagents: subagents, providers: providerManager, registry: registry, compiler: compiler, questions: questionService, interactions: broker,
-		ctx: ctx, cancel: cancel, workers: make(map[string]bool), active: make(map[string]string)}, nil
+		ctx: ctx, cancel: cancel, workers: make(map[string]bool), active: make(map[string]activeRun)}, nil
 }
 
 func (s *Service) SetVersion(version string) {

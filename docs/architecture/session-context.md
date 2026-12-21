@@ -7,7 +7,7 @@ request.
 ## Four layers of memory
 
 ~~~text
-In-memory event log         immutable source of truth
+Journaled event log         immutable source of truth (survives restarts)
         ↓ replay
 Session Surface             ordered visible event sequence IDs
         ↓ derive

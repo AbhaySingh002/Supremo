@@ -67,8 +67,8 @@ Interactive frontends use `api.Client`. `app.AgentAPI` exists only for the one-s
 
 ## Facts verified in code (docs may disagree)
 
-- `state.Store` is in memory and per process (see the comment on `Store` in `internal/state/store.go`). "Durable" means committed to the in-process event log before side effects. Session metadata is the only per-session file: `<workspace>/.sessions/<id>.state.json`, written with `storage.WriteFileAtomic`. Restart recovery code exists and must stay correct, but the event log itself does not outlive the process.
-- The Plan Mode read-only command validator is `terminal.ValidateReadOnlyCommand` in `internal/tools/terminal/validate.go`. It uses `internal/hostexec` helpers (`BaseCommandName`, `WordString`, `QuoteArgs`), but `hostexec` itself contains no `ValidateReadOnlyCommand` despite what `docs/architecture/runtime-composition.md` says.
+- `state.Store` keeps state in memory; the app opens it with `state.OpenDurable`, which journals every mutation (before applying it) to `<state.DataDir()>/workspaces/<workspace id>/journal.jsonl` and replays it on start, so sessions and event logs survive restarts and recovery runs against real history. Tests use `state.Open` and stay in memory. A journal write failure fails the operation.
+- The read-only command validator is `hostexec.ValidateReadOnlyCommand` in `internal/hostexec/readonly.go` (allowlist per binary and subcommand). `tools.Manager` enforces it for `execute_command` in Plan Mode (fail closed) and uses it to skip approval for read-only commands in every mode (`tools.IsReadOnlyCommand`).
 - Registered tools (see `internal/app/tools.go`): `read_file`, `write_file`, `replace_in_file`, `rename_file`, `delete_file`, `execute_command`, `web_fetch`, `web_search`, `todo_write`, `ask_user_question`, `exit_plan_mode`, `subagent`, `list_agents`, `send_message`, `wait_agent`, `interrupt_agent`. There are no `glob` or `grep` tools, although the docs name them as examples.
 - Built-in providers: gemini, openai, anthropic, openrouter, groq, nvidia, mistral, openai-compatible.
 

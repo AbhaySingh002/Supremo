@@ -99,6 +99,10 @@ type AgentRequest struct {
 type Prompt struct {
 	System   string    `json:"system"`
 	Messages []Message `json:"messages"`
+	// Reminder is per-step working context (objective, focus, evidence, task
+	// state). Providers send it after the conversation instead of in System,
+	// so System and history stay byte-stable and prompt caches keep hitting.
+	Reminder string `json:"reminder,omitempty"`
 	// Canonical Request IR describing everything the model will see
 	Request *AgentRequest `json:"request,omitempty"`
 

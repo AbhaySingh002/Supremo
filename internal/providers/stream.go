@@ -127,6 +127,10 @@ func (a *AssistantAssembler) Feed(event StreamEvent) error {
 			if event.Usage.CostUSD != nil {
 				a.usage.CostUSD = event.Usage.CostUSD
 			}
+			if event.Usage.CacheReadTokens > 0 || event.Usage.CacheWriteTokens > 0 {
+				a.usage.CacheReadTokens = event.Usage.CacheReadTokens
+				a.usage.CacheWriteTokens = event.Usage.CacheWriteTokens
+			}
 		}
 	case StreamEventFinish:
 		if event.FinishReason != "" {
