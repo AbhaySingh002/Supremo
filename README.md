@@ -31,6 +31,15 @@ curl -fsSL https://raw.githubusercontent.com/AbhaySingh002/Supremo/main/scripts/
 irm https://raw.githubusercontent.com/AbhaySingh002/Supremo/main/scripts/install.ps1 | iex
 ```
 
+#### Update
+
+```sh
+supremo update            # install the latest release
+supremo update --check    # only check
+```
+
+Releases before v2.1.9 do not have `supremo update`; run the install command above once.
+
 <details>
 <summary><strong>Build via Go or from Source</strong></summary>
 <br />

@@ -86,3 +86,24 @@ func TestParseCLIServeIsExplicitAndDoesNotReadStdin(t *testing.T) {
 		t.Fatal("serve must reject positional prompts")
 	}
 }
+
+func TestParseCLIUpdateIsASubcommandNotAPrompt(t *testing.T) {
+	for _, tc := range []struct {
+		args  []string
+		check bool
+	}{
+		{args: []string{"update"}},
+		{args: []string{"update", "--check"}, check: true},
+		{args: []string{"--update"}},
+	} {
+		options, err := parseCLI(tc.args, os.Stdin)
+		if err != nil || !options.update || options.check != tc.check || options.prompt != "" {
+			t.Fatalf("%v: options=%#v err=%v", tc.args, options, err)
+		}
+	}
+	for _, args := range [][]string{{"update", "now"}, {"update", "--force"}, {"--update", "--prompt", "hi"}} {
+		if _, err := parseCLI(args, os.Stdin); err == nil {
+			t.Fatalf("%v: expected an error", args)
+		}
+	}
+}

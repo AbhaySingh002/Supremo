@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/AbhaySingh002/supremo/internal/logging"
 	"github.com/AbhaySingh002/supremo/internal/providers"
 	"github.com/AbhaySingh002/supremo/internal/security"
+	"github.com/AbhaySingh002/supremo/internal/selfupdate"
 	httptransport "github.com/AbhaySingh002/supremo/internal/transport/http"
 	"github.com/AbhaySingh002/supremo/internal/ui"
 )
@@ -42,6 +44,13 @@ func main() {
 	}
 	if options.help {
 		printUsage(os.Stdout)
+		return
+	}
+	if options.update {
+		if err := runUpdate(options.check); err != nil {
+			fmt.Fprintln(os.Stderr, "Update failed:", err)
+			os.Exit(1)
+		}
 		return
 	}
 
@@ -124,6 +133,8 @@ type cliOptions struct {
 	listen    string
 	version   bool
 	help      bool
+	update    bool
+	check     bool // with update: report a newer release without installing it
 	debug     bool
 	prompt    string
 	session   string
@@ -137,6 +148,19 @@ func parseCLI(args []string, stdin *os.File) (cliOptions, error) {
 	if len(args) == 1 && args[0] == "version" {
 		return cliOptions{version: true}, nil
 	}
+	if len(args) > 0 && args[0] == "update" {
+		updateFlags := flag.NewFlagSet("supremo update", flag.ContinueOnError)
+		updateFlags.SetOutput(io.Discard)
+		options := cliOptions{update: true}
+		updateFlags.BoolVar(&options.check, "check", false, "only report whether a newer release exists")
+		if err := updateFlags.Parse(args[1:]); err != nil {
+			return cliOptions{}, err
+		}
+		if updateFlags.NArg() > 0 {
+			return cliOptions{}, errors.New("update accepts only --check")
+		}
+		return options, nil
+	}
 	options := cliOptions{listen: "127.0.0.1:0"}
 	if len(args) > 0 && args[0] == "serve" {
 		options.serve = true
@@ -146,6 +170,7 @@ func parseCLI(args []string, stdin *os.File) (cliOptions, error) {
 	flags.SetOutput(io.Discard)
 	flags.BoolVar(&options.version, "version", false, "print version")
 	flags.BoolVar(&options.help, "help", false, "show help")
+	flags.BoolVar(&options.update, "update", false, "update to the latest release")
 	flags.BoolVar(&options.debug, "debug", false, "enable diagnostics")
 	flags.StringVar(&options.listen, "listen", options.listen, "loopback server address")
 	flags.StringVar(&options.prompt, "prompt", "", "run one prompt and print the response")
@@ -162,6 +187,12 @@ func parseCLI(args []string, stdin *os.File) (cliOptions, error) {
 		return cliOptions{}, err
 	}
 	if options.version || options.help {
+		return options, nil
+	}
+	if options.update {
+		if len(args) != 1 {
+			return cliOptions{}, errors.New("--update takes no other flags or arguments; use supremo update --check to only check")
+		}
 		return options, nil
 	}
 	if options.session != "" && options.resume != "" {
@@ -262,10 +293,42 @@ func runServer(application *app.App, options cliOptions) error {
 	return server.Serve(ctx)
 }
 
+func runUpdate(checkOnly bool) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("locate current binary: %w", err)
+	}
+	updater := selfupdate.Updater{
+		Repository: selfupdate.DefaultRepository,
+		Current:    version,
+		Executable: exe,
+		GOOS:       runtime.GOOS,
+		GOARCH:     runtime.GOARCH,
+		Out:        os.Stdout,
+		Verify:     selfupdate.VerifyVersion,
+	}
+	result, err := updater.Run(ctx, checkOnly)
+	if err != nil {
+		return err
+	}
+	switch {
+	case result.Updated:
+		fmt.Printf("Updated supremo %s -> %s\n", result.Current, result.Latest)
+	case result.Available():
+		fmt.Printf("supremo %s is available (you have %s). Run: supremo update\n", result.Latest, result.Current)
+	default:
+		fmt.Printf("supremo %s is up to date\n", result.Current)
+	}
+	return nil
+}
+
 func printUsage(output io.Writer) {
 	fmt.Fprintln(output, "Usage: supremo [flags] [prompt]")
 	fmt.Fprintln(output, "       echo 'prompt' | supremo [flags]")
 	fmt.Fprintln(output, "       supremo serve [--listen 127.0.0.1:0]")
+	fmt.Fprintln(output, "       supremo update [--check]")
 	fmt.Fprintln(output, "\nOne-shot flags: --prompt/-p, --session, --resume, --plan, --approve")
 	fmt.Fprintln(output, "Runtime configuration: --provider, --model, --endpoint, --api-key")
 	fmt.Fprintln(output, "Precedence: flags > SUPREMO_PROVIDER/MODEL/ENDPOINT/API_KEY > saved configuration > defaults.")
