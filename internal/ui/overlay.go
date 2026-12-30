@@ -212,7 +212,7 @@ func (m Model) updateDialogResult(msg tea.Msg) (Model, tea.Cmd) {
 			m.overlayError = msg.err.Error()
 			return m, nil
 		}
-		m.entries, m.printed = nil, 0
+		m.replaceTranscript(nil)
 		return m.quit()
 	case workspaceDiffLoadedMsg:
 		switch {

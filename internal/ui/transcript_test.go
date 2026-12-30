@@ -26,8 +26,8 @@ func TestThoughtsPreviewThenCollapse(t *testing.T) {
 	u.want("live preview", u.view(), "step 18", "step 20", "esc to interrupt")
 	u.reject("live preview", u.view(), "step 17", "<thought>")
 	u.text("Answer.")
-	u.want("scrollback", u.printed(), "✻ Thought")
-	u.reject("scrollback", u.printed(), "step 20")
+	u.want("chat", u.chat(), "✻ Thought")
+	u.reject("chat", u.chat(), "step 20")
 }
 
 func TestThoughtLinesStayWithinWidth(t *testing.T) {
@@ -62,26 +62,26 @@ func TestDeltasCoalesceUntilTheNextFrame(t *testing.T) {
 	}
 }
 
-func TestTranscriptViewShowsEverythingAndEscReturns(t *testing.T) {
+func TestFullDetailShowsEverythingAndToggles(t *testing.T) {
 	u := newUITest(t, 100, 30)
 	u.startRun()
 	u.think("**check** the `handlers` first")
 	u.event(api.EventToolCall, api.ToolCall{Tool: "grep", CallID: "g", Arguments: `{"pattern":"TODO","path":"internal"}`})
 	u.event(api.EventToolResult, api.ToolResult{ToolCallID: "g", ToolName: "grep", Content: "2 files match TODO\n\na.go:1\nb.go:9"})
-	u.want("scrollback", u.printed(), `✓ Search "TODO" in internal · 2 files match TODO`)
-	u.reject("scrollback", u.printed(), "b.go:9", "handlers")
+	u.want("chat", u.chat(), `✓ Search "TODO" in internal · 2 files match TODO`)
+	u.reject("chat", u.chat(), "b.go:9", "handlers")
 	u.key("ctrl+o")
-	u.want("transcript", u.view(), "check the", "handlers", "b.go:9", "Transcript")
-	u.reject("transcript", u.view(), "**")
-	// The conversation keeps growing while it is being read.
+	u.want("full detail", u.view(), "check the", "handlers", "b.go:9", "full detail", composerPlaceholder)
+	u.reject("full detail", u.chat(), "**")
 	u.text("Found them.")
-	u.want("transcript", u.view(), "Found them.")
-	u.key("esc")
-	if u.m.transcriptMode || u.m.active == nil || u.m.cancelling {
-		t.Fatal("esc should close the transcript without stopping the run")
+	u.want("full detail", u.view(), "Found them.")
+	u.key("ctrl+o")
+	u.reject("chat", u.chat(), "b.go:9", "handlers")
+	if u.m.active == nil || u.m.cancelling {
+		t.Fatal("ctrl+o should not touch the run")
 	}
 	u.event(api.EventAssistantMessage, api.CompletedMessage{Content: "Found them."})
-	u.want("scrollback", u.printed(), "Found them.")
+	u.want("chat", u.chat(), "Found them.")
 }
 
 func TestToolRows(t *testing.T) {
@@ -120,14 +120,14 @@ func TestBackendErrorFlagMarksAToolFailed(t *testing.T) {
 	u.startRun()
 	u.event(api.EventToolCall, api.ToolCall{Tool: "glob", CallID: "g", Arguments: `{"pattern":"*"}`})
 	u.event(api.EventToolResult, api.ToolResult{ToolCallID: "g", ToolName: "glob", Content: "tool call aborted", IsError: true})
-	u.want("scrollback", u.printed(), "✗ Search")
+	u.want("chat", u.chat(), "✗ Search")
 }
 
 func TestShellCommandShowsItsOutput(t *testing.T) {
 	u := newUITest(t, 90, 30)
 	u.m.startShell("ls")
 	u.send(terminal.ShellResultMsg{ID: u.m.active.id, Command: "ls", Output: hostexec.Output{Stdout: []byte("\x1b[34mdir\x1b[0m\tfile\n"), Stderr: []byte("warned\n")}})
-	u.want("scrollback", u.printed(), "✓ Run ls\n  ⎿ dir    file\n    warned")
+	u.want("chat", u.chat(), "✓ Run ls\n  ⎿ dir    file\n    warned")
 	if u.m.active != nil {
 		t.Fatal("shell task did not finish")
 	}
@@ -137,12 +137,11 @@ func TestChecklistFollowsTheRun(t *testing.T) {
 	u := newUITest(t, 90, 30)
 	u.startRun()
 	u.event(api.EventTodoWrite, api.TodoUpdate{Todos: []api.TodoItem{{Content: "write tests", Status: "in_progress"}, {Content: "ship", Status: "pending"}}})
-	u.want("live area", u.view(), "☐ write tests", "☐ ship")
-	u.reject("scrollback", u.printed(), "write tests")
+	u.want("screen", u.view(), "☐ write tests", "☐ ship")
+	u.reject("chat", u.chat(), "write tests")
 	u.event(api.EventTodoWrite, api.TodoUpdate{Todos: []api.TodoItem{{Content: "write tests", Status: "completed"}, {Content: "ship", Status: "completed"}}})
 	u.event(api.EventRunEnd, api.Run{RunID: "run", Status: "completed"})
-	u.want("scrollback", u.printed(), "☒ write tests", "☒ ship")
-	u.reject("live area", u.view(), "write tests")
+	u.want("chat", u.chat(), "☒ write tests", "☒ ship")
 }
 
 func TestApprovalReplacesTheComposerAndRestoresTheDraft(t *testing.T) {
@@ -189,9 +188,9 @@ func TestNoColorIsPlainASCII(t *testing.T) {
 		t.Fatalf("NO_COLOR view has styling: %q", content)
 	}
 	u.event(api.EventToolResult, api.ToolResult{ToolCallID: "g", ToolName: "glob", Content: "ok"})
-	for _, r := range u.printed() + content {
+	for _, r := range u.chat() + content {
 		if r > 0x7f && !strings.ContainsRune("…·", r) {
-			t.Fatalf("NO_COLOR output uses %q:\n%s\n%s", r, u.printed(), content)
+			t.Fatalf("NO_COLOR output uses %q:\n%s\n%s", r, u.chat(), content)
 		}
 	}
 }

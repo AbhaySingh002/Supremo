@@ -50,31 +50,27 @@ const exitWindow = 2 * time.Second
 // interrupted typing accepts keys, so half a sentence cannot approve a command.
 const typingPause = 500 * time.Millisecond
 
-// Update handles one message, then brings the terminal up to date with the
-// conversation: settled entries go to the scrollback, the rest is redrawn.
+// Update handles one message, then brings the conversation pane up to date.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	wasFullscreen := m.fullscreenRequested()
 	m, cmd := m.update(msg)
-	if wasFullscreen && !m.fullscreenRequested() {
-		cmd = tea.Batch(cmd, m.holdPrints())
+	if m.quitting {
+		return m, tea.Batch(cmd, tea.Quit)
 	}
-	m.commit()
-	if m.dirty {
-		if m.transcriptMode {
-			m.refreshFeed()
-		} else {
-			m.live = m.renderLive()
-		}
-		m.dirty = false
-	}
-	cmds := []tea.Cmd{cmd, m.flushPrints()}
+	m.refresh()
 	if m.busy() {
-		cmds = append(cmds, m.startSpinner())
+		cmd = tea.Batch(cmd, m.startSpinner())
 	}
-	if m.quitting && !m.printing && len(m.printQueue) == 0 {
-		cmds = append(cmds, tea.Quit)
+	return m, cmd
+}
+
+// refresh fits the conversation pane to the space the rest of the screen
+// leaves it.
+func (m *Model) refresh() {
+	if m.modal() {
+		return
 	}
-	return m, tea.Batch(cmds...)
+	m.feedRows = m.screen().feedRows
+	m.refreshFeed(m.feedRows)
 }
 
 func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
@@ -97,17 +93,14 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case tea.MouseMsg:
+		return m.updateMouse(msg)
 	case tea.WindowSizeMsg:
-		resized := msg.Width != m.width
-		m.width, m.height, m.sized = msg.Width, msg.Height, true
-		if resized {
+		if msg.Width != m.width {
 			m.resetFeed()
 		}
-		m.dirty = true
+		m.width, m.height = msg.Width, msg.Height
 		m.layout()
-		return m, m.holdPrints()
-	case tea.ColorProfileMsg:
-		m.colors = msg.Profile
 		return m, nil
 	case tea.BackgroundColorMsg:
 		if applyTheme(msg) {
@@ -125,12 +118,6 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 	case streamFlushMsg:
 		m.deltas.ticking = false
 		m.flushDeltas()
-		return m, nil
-	case printedMsg:
-		m.printing = false
-		return m, nil
-	case releasePrintsMsg:
-		m.printHolds--
 		return m, nil
 
 	case clientReadyMsg, clientEventMsg, promptAcceptedMsg, cancelRunResultMsg, interactionResultMsg, snapshotRefreshMsg:
@@ -189,14 +176,14 @@ func (m Model) updateFocused(msg tea.Msg) (Model, tea.Cmd) {
 		cmd = m.credential.Update(msg)
 	case m.surface == surfaceSideQuestion || m.surface == surfaceKrypton:
 		m.overlayInput, cmd = m.overlayInput.Update(msg)
-	case m.surface == surfaceNone && !m.transcriptMode:
+	case m.surface == surfaceNone:
 		m.input, cmd = m.input.Update(msg)
 	}
 	return m, cmd
 }
 
 func (m Model) updatePaste(msg tea.PasteMsg) (Model, tea.Cmd) {
-	if m.surface == surfaceNone && !m.transcriptMode {
+	if m.surface == surfaceNone {
 		return m, m.insertPastedText(msg.Content)
 	}
 	return m.updateFocused(msg)
@@ -213,7 +200,7 @@ func (m Model) updateSpinner(msg spinner.TickMsg) (Model, tea.Cmd) {
 	// still running, so do not start a second one.
 	m.spinnerTicking = true
 	// Running tools and an open thought show the spinner or a clock.
-	for _, entry := range m.entries[min(m.printed, len(m.entries)):] {
+	for _, entry := range m.entries[min(m.settled, len(m.entries)):] {
 		if entry.kind == entryTool && entry.toolStatus == "running" {
 			m.dirty = true
 		}
@@ -221,7 +208,7 @@ func (m Model) updateSpinner(msg spinner.TickMsg) (Model, tea.Cmd) {
 	return m, cmd
 }
 
-// quit leaves once everything settled has reached the scrollback.
+// quit stops what is running and leaves.
 func (m Model) quit() (Model, tea.Cmd) {
 	m.flushDeltas()
 	m.closeStream()
@@ -231,8 +218,7 @@ func (m Model) quit() (Model, tea.Cmd) {
 		}
 	}
 	m.endTask()
-	m.transcriptMode, m.surface = false, surfaceNone
-	m.quitting, m.dirty = true, true
+	m.surface, m.quitting = surfaceNone, true
 	if m.subscription != nil {
 		m.subscription.Close()
 		m.subscription = nil
@@ -267,10 +253,7 @@ func (m Model) interrupt(terminate bool) (Model, tea.Cmd) {
 }
 
 func (m Model) updateKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
-	m.hint = ""
-	if m.transcriptMode {
-		return m.updateTranscriptKey(msg)
-	}
+	m.hint, m.feed.selection = "", nil
 	if msg.String() == "ctrl+z" && key.Matches(msg, m.keys.Composer.Suspend) {
 		return m, tea.Suspend
 	}
@@ -311,23 +294,15 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	return m.updateFocused(msg)
 }
 
-func (m Model) updateTranscriptKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
-	if key.Matches(msg, m.keys.Transcript.Close) {
-		m.transcriptMode, m.dirty = false, true
-		m.resetFeed()
-		m.feed.SetContent("")
-		return m, nil
-	}
-	return m, scrollViewer(&m.feed, msg, m.keys.Transcript)
-}
-
-// openTranscript shows the whole conversation, expanded, from its newest end.
-func (m *Model) openTranscript() tea.Cmd {
-	m.transcriptMode, m.paletteOpen = true, false
+// toggleDetail switches the conversation between compact rows and everything:
+// full tool output, invocations, and reasoning.
+func (m *Model) toggleDetail() tea.Cmd {
+	m.feed.expanded = !m.feed.expanded
 	m.resetFeed()
-	m.refreshFeed()
-	m.feed.GotoBottom()
-	return m.loadMissingDetails()
+	if !m.feed.expanded {
+		return nil
+	}
+	return m.loadMissingDetails(m.entries...)
 }
 
 func (m Model) updateComposerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
@@ -346,7 +321,7 @@ func (m Model) updateComposerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}
 		return m.interrupt(false)
 	case key.Matches(msg, m.keys.Composer.Transcript):
-		return m, m.openTranscript()
+		return m, m.toggleDetail()
 	case key.Matches(msg, m.keys.Composer.Redraw):
 		return m, tea.ClearScreen
 	case key.Matches(msg, m.keys.Composer.Plans) && !m.paletteOpen && !m.mentionOpen:
@@ -361,6 +336,18 @@ func (m Model) updateComposerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m, nil
 	case key.Matches(msg, m.input.KeyMap.Paste):
 		return m, terminal.ReadClipboardCmd()
+	case key.Matches(msg, m.keys.Composer.PgUp):
+		m.scrollBy(-max(1, m.feedRows-2))
+		return m, nil
+	case key.Matches(msg, m.keys.Composer.PgDown):
+		m.scrollBy(max(1, m.feedRows-2))
+		return m, nil
+	case key.Matches(msg, m.keys.Composer.Oldest), empty && msg.String() == "home":
+		m.scrollToOldest()
+		return m, nil
+	case key.Matches(msg, m.keys.Composer.Newest), empty && msg.String() == "end":
+		m.scrollToNewest()
+		return m, nil
 	}
 	if m.mentionOpen {
 		if handled, cmd := m.updateMentionKey(msg); handled {
@@ -385,7 +372,9 @@ func (m Model) updateComposerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		if m.active != nil {
 			return m.interrupt(false)
 		}
-		if m.planDraft {
+		if m.feed.reading {
+			m.scrollToNewest()
+		} else if m.planDraft {
 			m.setPlanDraft(false)
 		}
 		return m, nil
@@ -496,6 +485,7 @@ func (m Model) submitInput() (Model, tea.Cmd) {
 		return m, nil
 	}
 	m.rememberInput(input)
+	m.scrollToNewest()
 	if commandIs(input, "/exit") {
 		m.resetComposer()
 		return m.interrupt(true)

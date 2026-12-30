@@ -67,29 +67,6 @@ func approvalModeLabel(mode string) string {
 	}
 }
 
-// bannerText introduces a chat once, at the top of its scrollback.
-func (m Model) bannerText() string {
-	name := "Supremo"
-	if m.version != "" && m.version != "dev" {
-		name += " " + m.version
-	}
-	lines := []string{m.styles.Title.Render(name) + "  " + m.styles.Muted.Render(m.modelLabel())}
-	place := shortenPath(m.workspace)
-	if summary := workspaceSummary(m.workspaceInfo); summary != "" {
-		place += " · " + summary
-	}
-	lines = append(lines, m.styles.Muted.Render(place))
-	switch {
-	case !m.credentialReady:
-		lines = append(lines, m.styles.Warning.Render("No API key yet. Run /auth to add one, or /provider to pick a provider."))
-	case !m.trusted:
-		lines = append(lines, m.styles.Warning.Render("Restricted mode: read-only until you run /trust allow."))
-	default:
-		lines = append(lines, m.styles.Muted.Render("/ commands · @ files · ! shell · ctrl+o transcript · F1 help"))
-	}
-	return components.Hang(m.styles.Accent.Render(m.styles.Glyph("✻", "*"))+" ", strings.Join(lines, "\n"))
-}
-
 func (m Model) modelLabel() string {
 	if m.modelName == "" {
 		return m.provider
@@ -115,6 +92,9 @@ func (m Model) statusLine() string {
 	if m.planDraft || m.session.PlanModeActive() {
 		left = append(left, m.styles.Accent.Render("plan mode"))
 	}
+	if m.feed.expanded {
+		left = append(left, m.styles.Info.Render("full detail: ctrl+o to close"))
+	}
 	if m.session.DryRun {
 		left = append(left, m.styles.Warning.Render("dry run"))
 	}
@@ -123,10 +103,14 @@ func (m Model) statusLine() string {
 	}
 	if layout := m.composerLayout(); len(layout.rows) > layout.visibleRows {
 		left = append(left, m.styles.Muted.Render(fmt.Sprintf("line %d of %d", composerCursorRow(layout)+1, len(layout.rows))))
-	} else if len(left) == 1 && m.active == nil {
-		left = append(left, m.styles.Dim.Render("shift+tab to change"))
 	}
-	right := make([]string, 0, 3)
+	right := make([]string, 0, 4)
+	if place := shortenPath(m.workspace); place != "" && len(m.entries) > 0 {
+		if m.workspaceInfo.branch != "" {
+			place += " (" + m.workspaceInfo.branch + ")"
+		}
+		right = append(right, place) // the first to go when space is short
+	}
 	if m.debug {
 		right = append(right, m.session.ID)
 	}
@@ -136,14 +120,20 @@ func (m Model) statusLine() string {
 	if usage := tokenSummary(m.inputTokens, m.outputTokens, m.contextLimit); usage != "" {
 		right = append(right, usage)
 	}
-	joined := strings.Join(left, m.styles.Muted.Render(" · "))
+	joined, tip := strings.Join(left, m.styles.Muted.Render(" · ")), ""
+	if len(left) == 1 && m.active == nil {
+		tip = m.styles.Dim.Render(" · shift+tab to change")
+	}
 	for ; len(right) > 0; right = right[1:] {
 		status := strings.Join(right, " · ")
 		if components.Width(joined)+components.Width(status)+2 <= m.textWidth() {
+			if hinted := joined + tip; components.Width(hinted)+components.Width(status)+2 <= m.textWidth() {
+				joined = hinted
+			}
 			return components.SplitLine(joined, m.styles.Muted.Render(status), m.textWidth())
 		}
 	}
-	return components.Truncate(joined, m.textWidth())
+	return components.Truncate(joined+tip, m.textWidth())
 }
 
 // renderTodos draws the agent's checklist.
@@ -165,7 +155,9 @@ func (m Model) renderTodos(items []api.TodoItem) string {
 func (m Model) helpText() string {
 	rows := [][2]string{
 		{"enter", "send"}, {"ctrl+j, shift+enter", "new line"}, {"esc", "stop the run, close a dialog"},
-		{"shift+tab", "change approval mode"}, {"ctrl+p", "toggle plan mode"}, {"ctrl+o", "full transcript"},
+		{"shift+tab", "change approval mode"}, {"ctrl+p", "toggle plan mode"}, {"ctrl+o", "full detail of every step"},
+		{"wheel, pgup, pgdn", "scroll the chat"}, {"ctrl+home, ctrl+end", "first or latest message"},
+		{"drag", "copy text"}, {"click a step", "show its output"},
 		{"↑ ↓", "previous prompts"}, {"ctrl+r", "search previous prompts"}, {"ctrl+l", "redraw the screen"},
 		{"ctrl+c twice", "exit"}, {"/resume", "switch chats"}, {"/diff", "workspace changes"},
 	}

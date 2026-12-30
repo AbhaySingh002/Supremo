@@ -243,11 +243,10 @@ func (m Model) updateReady(msg clientReadyMsg) (Model, tea.Cmd) {
 	}
 	history := m.transcriptFromMessages(msg.snapshot.Messages)
 	m.used = m.used || len(msg.snapshot.Runs) > 0
+	m.replaceTranscript(history)
 	if m.resync {
 		m.resync = false
-		m.reconcileTranscript(history)
 	} else {
-		m.replaceTranscript(append([]transcriptEntry{{kind: entryBanner, content: m.bannerText()}}, history...))
 		for _, entry := range history {
 			if entry.kind == entryUser {
 				prompt, _ := composer.CleanUserPrompt(entry.content)
@@ -366,7 +365,7 @@ func (m *Model) addRunOutcome(run api.Run) {
 func (m *Model) finishRun(run api.Run) {
 	m.flushDeltas()
 	m.closeStream()
-	for i := m.printed; i < len(m.entries); i++ {
+	for i := m.settled; i < len(m.entries); i++ {
 		if entry := &m.entries[i]; entry.kind == entryTool && entry.toolStatus == "running" {
 			entry.toolStatus, entry.duration = "canceled", time.Since(entry.startTime)
 		}
@@ -520,7 +519,7 @@ func (m *Model) endTool(result api.ToolResult) {
 
 // runningTool finds the open row of a call. Settled rows are never revisited.
 func (m Model) runningTool(tool, callID string) int {
-	for index := m.printed; index < len(m.entries); index++ {
+	for index := m.settled; index < len(m.entries); index++ {
 		entry := m.entries[index]
 		if entry.kind == entryTool && entry.toolStatus == "running" && (callID != "" && entry.toolCallID == callID || callID == "" && entry.tool == tool) {
 			return index

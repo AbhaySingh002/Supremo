@@ -182,6 +182,9 @@ func (m *ApprovalModel) Update(msg tea.Msg) (*ApprovalModel, tea.Cmd) {
 	return m, cmd
 }
 
+// Scroll moves the argument preview.
+func (m *ApprovalModel) Scroll(lines int) { m.body.SetYOffset(m.body.YOffset() + lines) }
+
 func (m *ApprovalModel) choiceAction() tea.Cmd {
 	action := "deny"
 	switch m.choice {
@@ -218,6 +221,11 @@ func (m *ApprovalModel) View(width, maxHeight int) string {
 	}
 
 	fixed := 4 + lipgloss.Height(actionHeader) + lipgloss.Height(choices) + lipgloss.Height(footer)
+	// Blank lines around the choices give way first in a short window.
+	roomy := maxHeight-fixed >= 4
+	if roomy {
+		fixed += 2
+	}
 	availableBody := max(1, maxHeight-fixed)
 
 	var argBody string
@@ -246,11 +254,11 @@ func (m *ApprovalModel) View(width, maxHeight int) string {
 		argBody = m.body.View()
 	}
 
-	bodyLines := []string{
-		actionHeader,
-		argBody,
-		choices,
-		footer,
+	bodyLines := []string{actionHeader, argBody}
+	if roomy {
+		bodyLines = append(bodyLines, "", choices, "", footer)
+	} else {
+		bodyLines = append(bodyLines, choices, footer)
 	}
 	if m.err != "" {
 		bodyLines = append(bodyLines, m.styles.Error.Render("× "+m.err))

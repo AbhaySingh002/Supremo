@@ -26,7 +26,7 @@ func TestCursorSitsInTheComposer(t *testing.T) {
 				t.Fatalf("%v: no cursor", size)
 			}
 			line := strings.Split(u.view(), "\n")[cursor.Y]
-			if !strings.Contains(line, "fix 你") || cursor.X != ansi.StringWidth(strings.TrimRight(line, " ")) {
+			if before, after := ansi.Cut(line, 0, cursor.X), ansi.Cut(line, cursor.X, size[0]); !strings.HasSuffix(before, "fix 你") || strings.Trim(after, " │") != "" {
 				t.Fatalf("%v plan=%t: cursor at %d,%d on %q", size, plan, cursor.X, cursor.Y, line)
 			}
 		}
@@ -85,7 +85,7 @@ func TestSecretsNeverReachComposerOrHistory(t *testing.T) {
 	if u.m.credential.key.Value() != "sk-pasted" || u.m.input.Value() != "" {
 		t.Fatalf("paste went to the wrong field: key=%q composer=%q", u.m.credential.key.Value(), u.m.input.Value())
 	}
-	u.reject("everything shown", u.view()+u.printed()+strings.Join(u.m.inputHistory, ""), "super-secret", "sk-pasted")
+	u.reject("everything shown", u.view()+u.chat()+strings.Join(u.m.inputHistory, ""), "super-secret", "sk-pasted")
 	u.key("ctrl+c")
 	if u.m.surface != surfaceNone || u.m.credential != nil {
 		t.Fatal("ctrl+c should close the form")

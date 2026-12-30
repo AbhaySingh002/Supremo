@@ -7,8 +7,8 @@ import (
 )
 
 // Styles holds the semantic, theme-aware Lip Gloss styles used across the
-// Supremo terminal UI. None of them paints a background: the interface is
-// drawn on the user's own terminal colours.
+// Supremo terminal UI. The interface is drawn on the user's own terminal
+// colours; only sent prompts carry a tint.
 type Styles struct {
 	Ascii          bool
 	Overlay        lipgloss.Style
@@ -29,6 +29,9 @@ type Styles struct {
 	Added          lipgloss.Style
 	Removed        lipgloss.Style
 	Selected       lipgloss.Style
+	Composer       lipgloss.Style
+	Prompt         lipgloss.Style
+	PromptMarker   lipgloss.Style
 }
 
 // NewStyles constructs a new Styles struct from the active theme.
@@ -60,6 +63,9 @@ func NewStyles() Styles {
 		Added:          base.Foreground(design.Success),
 		Removed:        base.Foreground(design.Error),
 		Selected:       base.Bold(true).Foreground(design.Accent),
+		Composer:       card.BorderForeground(design.Border),
+		Prompt:         base.Background(design.Surface),
+		PromptMarker:   base.Bold(true).Foreground(design.User).Background(design.Surface),
 	}
 }
 

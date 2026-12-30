@@ -42,7 +42,7 @@ func TestEveryChatSwitchReplacesTheEventStream(t *testing.T) {
 			// A late answer for the old chat must not be shown, nor its stream kept.
 			late := &behaviorStream{events: make(chan api.Event)}
 			u.send(clientReadyMsg{epoch: 0, subscription: late, snapshot: benchSnapshot(1)})
-			if !late.closed || u.m.subscription != nil || strings.Contains(u.printed(), "question 0") {
+			if !late.closed || u.m.subscription != nil || strings.Contains(u.chat(), "question 0") {
 				t.Fatal("a stale connection was adopted")
 			}
 		})
@@ -106,7 +106,7 @@ func TestMessagesTypedDuringARunAreQueued(t *testing.T) {
 	u.key("enter")
 	u.key("second")
 	u.key("enter")
-	u.want("live area", u.view(), "queued: first follow-up", "queued: second")
+	u.want("screen", u.view(), "queued: first follow-up", "queued: second")
 	if u.m.input.Value() != "" {
 		t.Fatalf("composer kept %q", u.m.input.Value())
 	}
@@ -118,7 +118,7 @@ func TestMessagesTypedDuringARunAreQueued(t *testing.T) {
 	if len(u.m.queue) != 0 || u.m.active == nil || u.m.active.kind != taskAgent {
 		t.Fatalf("run end did not start the queued message: queue=%v active=%#v", u.m.queue, u.m.active)
 	}
-	u.want("scrollback", u.printed(), "❯ first follow-up")
+	u.want("chat", u.chat(), "❯ first follow-up")
 	if u.m.input.Value() != "second" {
 		t.Fatal("starting a queued message lost the draft")
 	}
@@ -134,8 +134,8 @@ func TestInterruptStopsARunAndQuitsOnlyWhenAskedTwice(t *testing.T) {
 	}
 	u.event(api.EventError, api.ErrorDetail{Message: "stream: context canceled"})
 	u.event(api.EventRunEnd, api.Run{RunID: "run", Status: "cancelled"})
-	u.want("scrollback", u.printed(), "partial answer", "Stopped.")
-	u.reject("scrollback", u.printed(), "context canceled")
+	u.want("chat", u.chat(), "partial answer", "Stopped.")
+	u.reject("chat", u.chat(), "context canceled")
 
 	u.key("draft")
 	u.key("ctrl+c")
@@ -166,8 +166,8 @@ func TestTerminateStopsTheRunThenQuits(t *testing.T) {
 	if !u.m.quitting {
 		t.Fatal("termination deadline did not quit")
 	}
-	u.want("scrollback", u.printed(), "unfinished")
-	if _, cmd := u.m.Update(printedMsg{}); cmd == nil {
+	u.want("chat", u.chat(), "unfinished")
+	if _, cmd := u.m.Update(nil); cmd == nil {
 		t.Fatal("quit command missing")
 	}
 

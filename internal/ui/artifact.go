@@ -21,9 +21,9 @@ type artifactLoadedMsg struct {
 
 // loadMissingDetails fetches retained output for rows whose result was too
 // large to keep in the conversation.
-func (m Model) loadMissingDetails() tea.Cmd {
+func (m Model) loadMissingDetails(entries ...transcriptEntry) tea.Cmd {
 	var cmds []tea.Cmd
-	for _, entry := range m.entries {
+	for _, entry := range entries {
 		if entry.kind != entryTool || entry.artifactID == "" || strings.TrimSpace(entry.details) != "" {
 			continue
 		}

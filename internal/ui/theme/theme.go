@@ -14,6 +14,7 @@ import (
 type Theme struct {
 	Base           lipgloss.Style
 	Background     color.Color // contrast colour for text on an accent fill; never painted on its own
+	Surface        color.Color // tint behind the user's own messages
 	Primary        color.Color
 	Secondary      color.Color
 	Dim            color.Color
@@ -40,14 +41,14 @@ func SetLight(light bool) bool { return lightTerminal.Swap(light) != light }
 func Light() bool { return lightTerminal.Load() }
 
 // Default is Supremo's "Ink + Signal" palette. Body text uses the terminal's
-// own foreground and nothing paints the background, so the interface sits in
-// the user's terminal theme; restrained colours keep stable semantic roles.
+// own foreground and background, so the interface sits in the user's terminal
+// theme; restrained colours keep stable semantic roles.
 func Default() Theme {
 	base := lipgloss.NewStyle()
 	no := lipgloss.NoColor{}
 	if os.Getenv("NO_COLOR") != "" {
 		return Theme{
-			Base: base, Background: no, Primary: no, Secondary: no, Dim: no, Border: no, Accent: no,
+			Base: base, Background: no, Surface: no, Primary: no, Secondary: no, Dim: no, Border: no, Accent: no,
 			Assistant: no, User: no, Plan: no, Success: no, Warning: no, Error: no, Info: no,
 			ApprovalDanger: no, NoColor: true,
 		}
@@ -58,10 +59,11 @@ func Default() Theme {
 	return Theme{
 		Base:           base,
 		Background:     tone("#FFFFFF", "#090B0F"),
+		Surface:        tone("#EDEFF3", "#2B303A"),
 		Primary:        no,
 		Secondary:      tone("#5B6270", "#A7ADB8"),
 		Dim:            tone("#747B87", "#858C98"),
-		Border:         tone("#B4BAC4", "#414A57"),
+		Border:         tone("#B4BAC4", "#5A6475"),
 		Accent:         accent,
 		Assistant:      accent,
 		User:           tone("#1F6FB8", "#70ADEC"),

@@ -17,10 +17,11 @@ func TestStatusLineDropsDetailsBeforeWarnings(t *testing.T) {
 	u := newUITest(t, 120, 30)
 	u.m.provider, u.m.modelName, u.m.contextLimit, u.m.inputTokens = "openai", "gpt-large", 128000, 64000
 	u.m.session.PlanMode, u.m.session.DryRun = true, true
-	u.want("wide status", u.view(), "ask before risky actions", "plan mode", "dry run", "openai · gpt-large", "64k / 128k (50%)")
+	status := func() string { rows := u.rows(); return rows[len(rows)-1] }
+	u.want("wide status", status(), "ask before risky actions", "plan mode", "dry run", "openai · gpt-large", "64k / 128k (50%)")
 	u.send(sizeMsg(70, 30))
-	u.want("medium status", u.view(), "plan mode", "dry run", "(50%)")
-	u.reject("medium status", u.view(), "gpt-large")
+	u.want("medium status", status(), "plan mode", "dry run", "(50%)")
+	u.reject("medium status", status(), "gpt-large")
 	u.send(sizeMsg(40, 30))
-	u.reject("narrow status", u.view(), "50%")
+	u.reject("narrow status", status(), "50%")
 }

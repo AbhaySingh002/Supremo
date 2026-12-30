@@ -138,13 +138,16 @@ supremo
 | <kbd>Ctrl</kbd>+<kbd>P</kbd> | Composer | Toggle Plan Mode |
 | <kbd>Shift</kbd>+<kbd>Tab</kbd> | Composer | Cycle approval modes (`batman` ➔ `superman` ➔ `strict`) |
 | <kbd>↑</kbd> / <kbd>Ctrl</kbd>+<kbd>R</kbd> | Composer | Recall or search earlier prompts |
-| <kbd>Ctrl</kbd>+<kbd>O</kbd> | Global | Open or close the full transcript with tool output and reasoning |
+| <kbd>Ctrl</kbd>+<kbd>O</kbd> | Composer | Show or hide full detail: tool output and reasoning |
+| Wheel, <kbd>PgUp</kbd> / <kbd>PgDn</kbd> | Chat | Scroll; <kbd>Ctrl</kbd>+<kbd>Home</kbd> / <kbd>Ctrl</kbd>+<kbd>End</kbd> jump to the first or latest message |
+| Drag | Chat | Select and copy text |
+| Click | Chat | Show or hide the output of a step |
 | <kbd>Enter</kbd> | Active Run | Queue a message for when the run ends |
 | <kbd>Esc</kbd> | Global | Stop the run or close the open dialog |
 | <kbd>Ctrl</kbd>+<kbd>C</kbd> | Global | Stop the run, clear the prompt, or exit when pressed twice |
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Composer | Suspend to the shell (`fg` returns) |
 
-The conversation is printed into your terminal's own scrollback, so native scrolling, selection, search, and copy work, and the chat stays on screen after you exit.
+Supremo uses the whole terminal window and gives your previous screen back when you exit. To use your terminal's own text selection instead, hold <kbd>Fn</kbd> in Terminal.app, <kbd>Option</kbd> in iTerm2, or <kbd>Shift</kbd> in most other terminals while dragging.
 
 #### Continue a chat
 

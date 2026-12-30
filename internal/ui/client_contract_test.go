@@ -146,7 +146,7 @@ func TestRestoredToolCallsMatchLiveOnes(t *testing.T) {
 	u := newUITest(t, 80, 24)
 	u.m.replaceTranscript(u.m.transcriptFromMessages(messages))
 	u.send(nil)
-	u.want("scrollback", u.printed(), "● Looking.", "✓ Read main.go · lines 1-2 of 2", `✗ Search "TODO"`)
+	u.want("chat", u.chat(), "● Looking.", "✓ Read main.go · lines 1-2 of 2", `✗ Search "TODO"`)
 }
 
 func TestRetainedOutputLoadsWithTheTranscript(t *testing.T) {
@@ -154,7 +154,7 @@ func TestRetainedOutputLoadsWithTheTranscript(t *testing.T) {
 	u := newUITest(t, 80, 24)
 	u.m.client = client
 	u.m.addEntry(transcriptEntry{kind: entryTool, tool: "glob", toolStatus: "completed", artifactID: "hash", arguments: `{"pattern":"*"}`})
-	cmd := u.m.openTranscript()
+	cmd := u.m.toggleDetail()
 	if cmd == nil {
 		t.Fatal("opening the transcript did not load retained output")
 	}

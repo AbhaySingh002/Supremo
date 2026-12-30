@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -64,7 +65,7 @@ func (m *Model) extendStream(kind entryKind, delta string) {
 
 // closeStream finishes whatever is still streaming.
 func (m *Model) closeStream() {
-	for i := len(m.entries) - 1; i >= 0 && i >= m.printed; i-- {
+	for i := len(m.entries) - 1; i >= 0 && i >= m.settled; i-- {
 		if m.entries[i].streaming {
 			m.entries[i].streaming = false
 			m.entries[i].duration = time.Since(m.entries[i].startTime)
@@ -78,14 +79,15 @@ func (m *Model) closeStream() {
 func (m *Model) finishAnswer(content string) {
 	m.flushDeltas()
 	content = cleanText(content)
-	for i := len(m.entries) - 1; i >= 0 && i >= m.printed; i-- {
+	for i := len(m.entries) - 1; i >= 0 && i >= m.settled; i-- {
 		entry := &m.entries[i]
 		if entry.kind != entryAssistant || !entry.streaming {
 			continue
 		}
-		// Keep the streamed text if part of it is printed and the final
-		// text does not continue it.
-		if content != "" && len(content) >= entry.printed && content[:entry.printed] == entry.content[:entry.printed] {
+		if content != "" {
+			if !strings.HasPrefix(content, entry.content[:entry.flushed]) {
+				m.resetFeed() // the final text differs from what was streamed
+			}
 			entry.content = content
 		}
 		m.closeStream()

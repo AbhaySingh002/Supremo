@@ -173,7 +173,7 @@ func (m Model) toolMarker(status string) string {
 }
 
 // Output previews under a compact tool row. A command the user typed shows
-// far more than one the agent ran; everything is in the ctrl+o transcript.
+// far more than one the agent ran; ctrl+o shows everything.
 const (
 	previewLines      = 3
 	diffPreviewLines  = 12
@@ -283,7 +283,7 @@ func (m Model) toolPreview(entry transcriptEntry, family toolFamily, output stri
 		}
 	}
 	if hidden > 0 {
-		more := m.styles.Muted.Render(fmt.Sprintf("%s %d more lines · ctrl+o", m.styles.Glyph("…", "..."), hidden))
+		more := m.styles.Muted.Render(fmt.Sprintf("%s %d more lines · click or ctrl+o", m.styles.Glyph("…", "..."), hidden))
 		if keepTail {
 			lines = append([]string{more}, lines...)
 		} else {

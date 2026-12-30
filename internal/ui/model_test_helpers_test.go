@@ -28,13 +28,11 @@ func (sessionTestClient) UpdateSession(_ context.Context, request api.UpdateSess
 	return session, nil
 }
 
-// uiTest drives a model the way the program does and records what reaches the
-// terminal's scrollback.
+// uiTest drives a model the way the program does.
 type uiTest struct {
 	*testing.T
-	m          Model
-	scrollback []string
-	cursor     int64
+	m      Model
+	cursor int64
 }
 
 func newUITest(t *testing.T, width, height int) *uiTest {
@@ -47,18 +45,12 @@ func newUITest(t *testing.T, width, height int) *uiTest {
 	return u
 }
 
-// send applies messages and collects printed lines instead of writing them.
+// send applies messages and refreshes the screen, without running commands.
 func (u *uiTest) send(msgs ...tea.Msg) {
 	u.Helper()
 	for _, msg := range msgs {
 		u.m, _ = u.m.update(msg)
-		u.m.commit()
-		u.scrollback = append(u.scrollback, u.m.printQueue...)
-		u.m.printQueue = nil
-		if u.m.transcriptMode {
-			u.m.refreshFeed()
-		}
-		u.m.live = u.m.renderLive()
+		u.m.refresh()
 	}
 }
 
@@ -94,7 +86,7 @@ func (u *uiTest) key(name string) {
 	u.Helper()
 	named := map[string]tea.KeyPressMsg{
 		"enter": {Code: tea.KeyEnter}, "esc": {Code: tea.KeyEsc}, "up": {Code: tea.KeyUp}, "down": {Code: tea.KeyDown},
-		"tab": {Code: tea.KeyTab}, "shift+tab": {Code: tea.KeyTab, Mod: tea.ModShift},
+		"tab": {Code: tea.KeyTab}, "pgup": {Code: tea.KeyPgUp}, "pgdown": {Code: tea.KeyPgDown}, "home": {Code: tea.KeyHome}, "end": {Code: tea.KeyEnd}, "shift+tab": {Code: tea.KeyTab, Mod: tea.ModShift},
 	}
 	if press, ok := named[name]; ok {
 		u.send(press)
@@ -109,8 +101,18 @@ func (u *uiTest) key(name string) {
 	}
 }
 
-func (u *uiTest) printed() string { return ansi.Strip(strings.Join(u.scrollback, "\n")) }
-func (u *uiTest) view() string    { return ansi.Strip(u.m.View().Content) }
+// chat is every rendered line of the conversation, visible or not.
+func (u *uiTest) chat() string {
+	lines := make([]string, u.m.feed.len())
+	for i := range lines {
+		lines[i] = strings.TrimRight(ansi.Strip(u.m.feed.line(i).text), " ")
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (u *uiTest) view() string { return ansi.Strip(u.m.View().Content) }
+
+func (u *uiTest) rows() []string { return strings.Split(u.view(), "\n") }
 
 func (u *uiTest) want(where, got string, parts ...string) {
 	u.Helper()

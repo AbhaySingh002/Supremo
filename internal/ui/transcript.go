@@ -16,8 +16,7 @@ import (
 type entryKind int
 
 const (
-	entryBanner entryKind = iota
-	entryUser
+	entryUser entryKind = iota
 	entryCommand
 	entryStatus
 	entryTool
@@ -27,14 +26,14 @@ const (
 	entryTodos
 )
 
-// transcriptEntry is one item of the conversation. Entries are append-only:
-// once settled they never change, so each is printed to the terminal's
-// scrollback exactly once (see scrollback.go).
+// transcriptEntry is one item of the conversation. Entries are append-only
+// and stop changing once settled, so each is rendered once (see feed.go).
 type transcriptEntry struct {
 	kind       entryKind
 	content    string
 	streaming  bool // still receiving assistant or reasoning deltas
-	printed    int  // bytes of a streaming answer already in the scrollback
+	flushed    int  // bytes of a streaming answer already rendered for good
+	expanded   bool // opened with a click
 	tool       string
 	toolStatus string
 	toolCallID string
@@ -66,27 +65,38 @@ func activityRow(entry transcriptEntry) bool {
 	return entry.kind == entryThought || entry.kind == entryTool || entry.kind == entryStatus
 }
 
-// textWidth is the widest a transcript line may be. The last column stays
-// free so no terminal wraps a full line on its own.
-func (m Model) textWidth() int { return max(1, m.width-1) }
+// gutter is the margin on both sides of the screen.
+func (m Model) gutter() int {
+	switch {
+	case m.width >= 80:
+		return 2
+	case m.width >= 40:
+		return 1
+	}
+	return 0
+}
 
-// renderEntry draws one entry. expanded is the ctrl+o transcript, which shows
-// everything the compact conversation leaves out.
+// textWidth is the width between the margins.
+func (m Model) textWidth() int { return max(1, m.width-2*m.gutter()) }
+
+// composerWidth is the width inside the prompt's box.
+func (m Model) composerWidth() int { return max(1, m.textWidth()-2*composerInset) }
+
+// renderEntry draws one entry. expanded shows everything the compact
+// conversation leaves out.
 func (m Model) renderEntry(entry transcriptEntry, expanded bool) string {
 	width := m.textWidth()
 	hang := func(marker, body string) string {
 		return components.Hang(marker+" ", components.Wrap(body, width-ansi.StringWidth(marker)-1))
 	}
 	switch entry.kind {
-	case entryBanner:
-		return components.Wrap(entry.content, width)
 	case entryUser:
 		prompt, files := composer.CleanUserPrompt(entry.content)
 		body := m.renderMentionText(prompt)
 		for _, file := range files {
 			body += "\n" + m.styles.Info.Render(composer.MentionMarker(false)+" "+file)
 		}
-		return hang(m.styles.User.Render(m.styles.Glyph("❯", ">")), body)
+		return m.renderPrompt(body)
 	case entryCommand:
 		return hang(m.styles.User.Render(m.styles.Glyph("❯", ">")), m.styles.Muted.Render(entry.content))
 	case entryStatus:
@@ -103,6 +113,20 @@ func (m Model) renderEntry(entry transcriptEntry, expanded bool) string {
 		return components.Wrap(entry.content, width)
 	}
 	return components.Wrap(entry.content, width)
+}
+
+// renderPrompt draws what the user sent as a tinted band, so turns are easy to
+// find while scrolling.
+func (m Model) renderPrompt(body string) string {
+	marker := m.styles.Glyph("❯", ">") + " "
+	width := m.textWidth()
+	room := max(1, width-components.Width(marker))
+	lines := strings.Split(ansi.Strip(components.Wrap(body, room)), "\n")
+	for i, line := range lines {
+		lines[i] = m.styles.PromptMarker.Render(marker) + m.styles.Prompt.Width(room).Render(line)
+		marker = "  "
+	}
+	return strings.Join(lines, "\n")
 }
 
 // renderAnswer draws assistant Markdown under a hanging marker. Only the

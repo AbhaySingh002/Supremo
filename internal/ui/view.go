@@ -10,34 +10,77 @@ import (
 	"github.com/AbhaySingh002/supremo/internal/ui/components"
 )
 
-// fullscreenRequested reports whether the open view needs the whole terminal.
-// Everything else is drawn inline, below the scrollback.
-func (m Model) fullscreenRequested() bool { return m.transcriptMode || m.surface == surfaceDiff }
+// screenLayout is where the parts of the screen sit. Drawing, scrolling, the
+// cursor, and mouse clicks all use it, so they cannot disagree.
+type screenLayout struct {
+	feedRows    int      // height of the conversation, which starts at row 0
+	bottom      []string // everything below it
+	composerTop int      // screen row of the first prompt row, or -1
+	modal       bool     // a dialog has replaced the whole screen
+}
+
+func (m Model) screen() screenLayout {
+	if m.modal() {
+		return screenLayout{feedRows: m.height, composerTop: -1, modal: true}
+	}
+	bottom, composerTop := m.bottomRows()
+	if clipped := len(bottom) - m.height; clipped > 0 {
+		bottom = bottom[clipped:]
+		composerTop = max(-1, composerTop-clipped)
+	}
+	layout := screenLayout{feedRows: m.height - len(bottom), bottom: bottom, composerTop: -1}
+	if composerTop >= 0 {
+		layout.composerTop = layout.feedRows + composerTop
+	}
+	return layout
+}
+
+// modal reports whether the open dialog takes the whole screen. Questions
+// from a run do not: they are answered with the conversation in view.
+func (m Model) modal() bool {
+	return m.surface != surfaceNone && m.surface != surfaceApproval && m.surface != surfacePlanQuestion
+}
 
 func (m Model) View() tea.View {
-	content, cursor, fullscreen := "", (*tea.Cursor)(nil), false
+	v := tea.NewView("")
+	v.AltScreen = true
+	if m.quitting {
+		return v
+	}
+	screen := m.screen()
+	var rows []string
 	switch {
-	case m.quitting:
-		content = strings.Join(m.live, "\n")
-	case m.fullscreenRequested() && !m.printing:
-		// Lines still on their way to the scrollback must land there before
-		// the alternate screen opens.
-		fullscreen = true
-		content = m.fullscreenView()
+	case m.surface == surfaceDiff:
+		rows = strings.Split(m.diffView(), "\n")
+	case screen.modal:
+		rows = strings.Split(lipgloss.Place(m.textWidth(), m.height, lipgloss.Center, lipgloss.Center, m.dialogView()), "\n")
+	case len(m.entries) == 0 && m.active == nil:
+		rows = strings.Split(lipgloss.Place(m.textWidth(), screen.feedRows, lipgloss.Center, lipgloss.Center, m.homeView(screen.feedRows)), "\n")
 	default:
-		content, cursor = m.inlineView()
+		rows = m.feedView(screen.feedRows)
 	}
+	if len(rows) > screen.feedRows {
+		rows = rows[:screen.feedRows]
+	}
+	rows = append(rows, screen.bottom...)
+	if margin := strings.Repeat(" ", m.gutter()); margin != "" {
+		for i, row := range rows {
+			if row != "" {
+				rows[i] = margin + row
+			}
+		}
+	}
+	v.Content = strings.Join(rows, "\n")
 	if m.styles.Ascii {
-		content = ansi.Strip(content)
+		v.Content = ansi.Strip(v.Content)
 	}
-	v := tea.NewView(content)
-	v.AltScreen = fullscreen
-	v.Cursor = cursor
+	if screen.composerTop >= 0 {
+		v.Cursor = m.composerCursor(screen.composerTop)
+	}
+	v.MouseMode = tea.MouseModeCellMotion
 	v.ReportFocus = true
 	v.KeyboardEnhancements.ReportAlternateKeys = true
-	if !m.quitting {
-		v.WindowTitle = m.windowTitle()
-	}
+	v.WindowTitle = m.windowTitle()
 	if m.active != nil {
 		v.ProgressBar = tea.NewProgressBar(tea.ProgressBarIndeterminate, 0)
 	}
@@ -55,54 +98,107 @@ func (m Model) windowTitle() string {
 	return title
 }
 
-// inlineView draws the live area: entries that can still change, the run
-// status, and the composer or the dialog that replaced it.
-func (m Model) inlineView() (string, *tea.Cursor) {
-	var bottom []string
+// wordmark greets an empty chat.
+var wordmark = strings.Join([]string{
+	"█▀▀ █ █ █▀█ █▀▄ █▀▀ █▄█ █▀█",
+	"▀▀█ █ █ █▀▀ █▀▄ █▀▀ █ █ █ █",
+	"▀▀▀ ▀▀▀ ▀   ▀ ▀ ▀▀▀ ▀ ▀ ▀▀▀",
+}, "\n")
+
+// homeView fills the pane until the chat has its first message.
+func (m Model) homeView(height int) string {
+	title := m.styles.Title.Render("Supremo")
+	if !m.styles.Ascii && m.textWidth() >= lipgloss.Width(wordmark) {
+		title = m.styles.Accent.Render(wordmark)
+	}
+	about := m.modelLabel()
+	if m.version != "" && m.version != "dev" {
+		about = m.version + " · " + about
+	}
+	place := shortenPath(m.workspace)
+	if summary := workspaceSummary(m.workspaceInfo); summary != "" {
+		place += " · " + summary
+	}
+	blocks := []string{title, m.styles.Muted.Render(about) + "\n" + m.styles.Muted.Render(place)}
+	switch {
+	case m.provider == "":
+		blocks = append(blocks, m.styles.Muted.Render("Connecting…"))
+	case !m.credentialReady:
+		blocks = append(blocks, m.styles.Warning.Render("No API key yet")+m.styles.Muted.Render(" · /auth adds one, /provider picks a provider"))
+	case !m.trusted:
+		blocks = append(blocks, m.styles.Warning.Render("Restricted mode")+m.styles.Muted.Render(" · read-only until you run /trust allow"))
+	}
+	tips := make([]string, 0, 4)
+	for _, tip := range [][2]string{{"/", "commands"}, {"@", "add a file"}, {"!", "run a shell command"}, {"/resume", "earlier chats"}} {
+		tips = append(tips, m.styles.Title.Width(10).Render(tip[0])+m.styles.Muted.Width(20).Render(tip[1]))
+	}
+	blocks = append(blocks, strings.Join(tips, "\n"))
+	// A short window keeps the start and drops the tips first.
+	for len(blocks) > 1 && lipgloss.Height(strings.Join(blocks, "\n\n")) > height {
+		blocks = blocks[:len(blocks)-1]
+	}
+	for i, block := range blocks {
+		lines := strings.Split(block, "\n")
+		for j, line := range lines {
+			lines[j] = components.Truncate(line, m.textWidth())
+		}
+		blocks[i] = strings.Join(lines, "\n") + strings.Repeat("\n", min(1, len(blocks)-1-i))
+	}
+	return lipgloss.JoinVertical(lipgloss.Center, blocks...)
+}
+
+// bottomRows draws everything below the conversation: the run status, and the
+// composer or the question that replaced it. composerTop is the row of the
+// first prompt row, or -1.
+func (m Model) bottomRows() (rows []string, composerTop int) {
 	add := func(block string) {
 		if block != "" {
-			bottom = append(bottom, strings.Split(block, "\n")...)
+			rows = append(rows, strings.Split(block, "\n")...)
 		}
 	}
-	if len(m.entries) > 0 {
-		bottom = append(bottom, "")
-	}
+	rows = append(rows, m.readingNotice())
 	if activity := m.activityView(); activity != "" {
 		add(activity)
-		bottom = append(bottom, "")
+		rows = append(rows, "")
 	}
-	cursorTop := -1
 	if dialog := m.dialogView(); dialog != "" {
 		add(dialog)
-	} else {
-		rule := m.styles.Rule.Render(strings.Repeat(m.styles.Glyph("─", "-"), m.textWidth()))
-		add(rule)
-		cursorTop = len(bottom)
-		add(m.composerRowsView())
-		add(rule)
+		return rows, -1
 	}
-	add(m.belowComposerView())
+	switch {
+	case m.paletteOpen:
+		add(m.palette.View())
+	case m.mentionOpen:
+		add(m.mentionMenu.View())
+	}
+	composerTop = len(rows) + 1
+	add(m.composerBox())
+	add(m.statusLine())
+	return rows, composerTop
+}
 
-	// The live area must leave room for the next print. Older live rows give
-	// way first; the composer always stays visible.
-	budget := m.liveRows()
-	live := m.live
-	if room := budget - len(bottom); room <= 0 {
-		live = nil
-	} else if len(live) > room {
-		live = live[len(live)-room:]
+// readingNotice fills the gap above the composer while newer output is out of
+// sight.
+func (m Model) readingNotice() string {
+	if !m.feed.reading {
+		return ""
 	}
-	lines := append(append(make([]string, 0, len(live)+len(bottom)), live...), bottom...)
-	clipped := 0
-	if len(lines) > budget {
-		clipped = len(lines) - budget
-		lines = lines[clipped:]
+	below := max(1, m.feed.len()-m.feed.top-m.feedRows)
+	return m.styles.Accent.Render(m.styles.Glyph("↓", "v")+" "+countOf(below, "more line")) + m.styles.Muted.Render(" · ctrl+end or scroll down to follow")
+}
+
+// composerInset is the border and padding left of the prompt.
+const composerInset = 2
+
+func (m Model) composerBox() string {
+	style := m.styles.Composer
+	switch {
+	case m.planDraft || m.session.PlanModeActive():
+		style = style.BorderForeground(m.styles.Accent.GetForeground())
+	case m.session.ApprovalMode == "superman":
+		style = style.BorderForeground(m.styles.ApprovalDanger.GetForeground())
 	}
-	var cursor *tea.Cursor
-	if cursorTop >= 0 {
-		cursor = m.composerCursor(len(live) + cursorTop - clipped)
-	}
-	return strings.Join(lines, "\n"), cursor
+	return style.Width(m.textWidth()).Render(m.composerRowsView())
 }
 
 // activityView shows what the agent is doing: checklist, subagents, queued
@@ -147,7 +243,7 @@ func (m Model) activityView() string {
 	return strings.Join(lines, "\n")
 }
 
-// dialogView draws the dialog that has taken the composer's place.
+// dialogView draws the open dialog.
 func (m Model) dialogView() string {
 	width, height := m.cardWidth(), m.cardHeight()
 	card := func(style lipgloss.Style, title string, body ...string) string {
@@ -198,31 +294,10 @@ func (m Model) dialogView() string {
 	return ""
 }
 
-// belowComposerView is the menu for what is being typed, or the status line.
-func (m Model) belowComposerView() string {
-	switch {
-	case m.surface != surfaceNone:
-		return ""
-	case m.paletteOpen:
-		return m.palette.View()
-	case m.mentionOpen:
-		return m.mentionMenu.View()
-	}
-	return m.statusLine()
-}
-
-// fullscreenView draws the ctrl+o transcript or the diff inspector.
-func (m Model) fullscreenView() string {
-	if m.surface == surfaceDiff {
-		title := components.Truncate(m.styles.Title.Render("Workspace changes")+"  "+m.styles.Muted.Render(m.diffSummary), m.textWidth())
-		return title + "\n\n" + m.diffViewport.View() + "\n" + m.styles.Muted.Render(m.help.ShortHelpView(m.keys.Viewer.ShortHelp()))
-	}
-	return m.feed.View() + "\n" + m.transcriptFooter()
-}
-
-func (m Model) transcriptFooter() string {
-	left := m.styles.Accent.Render("Transcript") + m.styles.Muted.Render(" · ")
-	return components.SplitLine(left+m.help.ShortHelpView(m.keys.Transcript.ShortHelp()), m.styles.Muted.Render(formatCount(int(m.feed.ScrollPercent()*100))+"%"), m.textWidth())
+// diffView draws the workspace diff.
+func (m Model) diffView() string {
+	title := components.Truncate(m.styles.Title.Render("Workspace changes")+"  "+m.styles.Muted.Render(m.diffSummary), m.textWidth())
+	return title + "\n\n" + m.diffViewport.View() + "\n" + m.styles.Muted.Render(m.help.ShortHelpView(m.keys.Viewer.ShortHelp()))
 }
 
 func (m Model) composerPrompt() string {
@@ -238,7 +313,7 @@ func (m Model) composerPromptWidth() int { return ansi.StringWidth(m.composerPro
 // composerRowsView draws the visible rows of the prompt being edited.
 func (m Model) composerRowsView() string {
 	if m.input.Value() == "" {
-		return m.composerPrompt() + " " + m.styles.Muted.Render(components.Truncate(m.input.Placeholder, m.textWidth()-m.composerPromptWidth()))
+		return m.composerPrompt() + " " + m.styles.Muted.Render(components.Truncate(m.input.Placeholder, m.composerWidth()-m.composerPromptWidth()))
 	}
 	layout := m.composerLayout()
 	var rows []string
@@ -248,7 +323,7 @@ func (m Model) composerRowsView() string {
 	return components.Hang(m.composerPrompt()+" ", strings.Join(rows, "\n"))
 }
 
-// composerCursor places the terminal's own cursor; top is the view row of the
+// composerCursor places the terminal's own cursor; top is the screen row of the
 // first visible composer row.
 func (m Model) composerCursor(top int) *tea.Cursor {
 	if !m.terminalFocused || !m.input.Focused() {
@@ -261,7 +336,7 @@ func (m Model) composerCursor(top int) *tea.Cursor {
 	}
 	start := layout.rows[row].Start
 	end := min(layout.cursorDisplay, layout.rows[row].End)
-	x := ansi.StringWidth(string(layout.projection.Runes[start:max(start, end)])) + m.composerPromptWidth()
+	x := ansi.StringWidth(string(layout.projection.Runes[start:max(start, end)])) + m.gutter() + composerInset + m.composerPromptWidth()
 	cursor := tea.NewCursor(x, top+row-layout.scrollRow)
 	cursor.Blink = true
 	return cursor

@@ -4,9 +4,8 @@ import "charm.land/bubbles/v2/key"
 
 // KeyMap groups the bindings of the root model. Dialogs own their own keys.
 type KeyMap struct {
-	Composer   ComposerKeyMap
-	Transcript ViewerKeyMap
-	Viewer     ViewerKeyMap
+	Composer ComposerKeyMap
+	Viewer   ViewerKeyMap
 }
 
 // ComposerKeyMap defines keybindings for the prompt editor.
@@ -21,9 +20,13 @@ type ComposerKeyMap struct {
 	History    key.Binding
 	Suspend    key.Binding
 	Help       key.Binding
+	PgUp       key.Binding
+	PgDown     key.Binding
+	Oldest     key.Binding
+	Newest     key.Binding
 }
 
-// ViewerKeyMap defines keybindings for the full-screen readers.
+// ViewerKeyMap defines keybindings for the diff reader.
 type ViewerKeyMap struct {
 	Up     key.Binding
 	Down   key.Binding
@@ -49,8 +52,6 @@ func newKeyMap() KeyMap {
 		Bottom: key.NewBinding(key.WithKeys("end", "G"), key.WithHelp("end", "bottom")),
 		Close:  key.NewBinding(key.WithKeys("esc", "q", "ctrl+c"), key.WithHelp("esc", "close")),
 	}
-	transcript := viewer
-	transcript.Close = key.NewBinding(key.WithKeys("ctrl+o", "esc", "q", "ctrl+c"), key.WithHelp("ctrl+o", "back"))
 	return KeyMap{
 		Composer: ComposerKeyMap{
 			Submit: key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "send")),
@@ -58,15 +59,18 @@ func newKeyMap() KeyMap {
 			Newline: key.NewBinding(key.WithKeys("shift+enter", "alt+enter", "ctrl+enter", "super+enter", "meta+enter", "ctrl+j"), key.WithHelp("ctrl+j", "new line")),
 
 			Complete:   key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "complete")),
-			Transcript: key.NewBinding(key.WithKeys("ctrl+o"), key.WithHelp("ctrl+o", "transcript")),
+			Transcript: key.NewBinding(key.WithKeys("ctrl+o"), key.WithHelp("ctrl+o", "full detail")),
 			Plans:      key.NewBinding(key.WithKeys("ctrl+p"), key.WithHelp("ctrl+p", "plan mode")),
 			ToggleMode: key.NewBinding(key.WithKeys("shift+tab"), key.WithHelp("shift+tab", "approval mode")),
 			Redraw:     key.NewBinding(key.WithKeys("ctrl+l"), key.WithHelp("ctrl+l", "redraw")),
 			History:    key.NewBinding(key.WithKeys("ctrl+r"), key.WithHelp("ctrl+r", "history")),
 			Suspend:    key.NewBinding(key.WithKeys("ctrl+z"), key.WithHelp("ctrl+z", "suspend")),
 			Help:       key.NewBinding(key.WithKeys("f1"), key.WithHelp("F1", "help")),
+			PgUp:       key.NewBinding(key.WithKeys("pgup", "shift+up"), key.WithHelp("pgup", "scroll up")),
+			PgDown:     key.NewBinding(key.WithKeys("pgdown", "shift+down"), key.WithHelp("pgdn", "scroll down")),
+			Oldest:     key.NewBinding(key.WithKeys("ctrl+home"), key.WithHelp("ctrl+home", "first message")),
+			Newest:     key.NewBinding(key.WithKeys("ctrl+end"), key.WithHelp("ctrl+end", "latest message")),
 		},
-		Transcript: transcript,
-		Viewer:     viewer,
+		Viewer: viewer,
 	}
 }

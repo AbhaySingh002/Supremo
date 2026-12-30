@@ -240,6 +240,9 @@ func (m *PlanQuestionModel) Update(msg tea.Msg) (*PlanQuestionModel, tea.Cmd) {
 	return m, nil
 }
 
+// Scroll moves the question text.
+func (m *PlanQuestionModel) Scroll(lines int) { m.body.SetYOffset(m.body.YOffset() + lines) }
+
 // View renders a centered question card bounded by the available body size.
 func (m *PlanQuestionModel) View(width, height int) string {
 	if len(m.request.Questions) == 0 {

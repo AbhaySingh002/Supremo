@@ -103,18 +103,16 @@ Credentials entered through `/auth` are masked and excluded from transcript hist
 | Composer | `Tab` | Complete a slash command or workspace mention |
 | Composer | `@` | Open file and directory mentions |
 | Composer | `/` | Open slash-command completion |
-| Composer | `Ctrl+R` | Search prompt history |
-| Composer | `Ctrl+M` | Cycle approval mode |
-| Composer | `Ctrl+P` | Open saved plans |
-| Composer | `Ctrl+B` | Toggle the activity rail or inspector |
-| Composer | `Ctrl+L` | Clear terminal presentation scrollback |
-| Composer | `?` | Open help |
-| Transcript | `Up`, `Down`, `Page Up`, `Page Down` | Scroll |
-| Transcript | `Home`, `End` | Jump to the first or latest entry |
-| Transcript | `Enter` or `e` | Expand the latest tool details when available |
-| Transcript | `Space` | Expand or collapse the latest tool group |
-| Transcript | `Ctrl+N` | Return focus to the composer |
-| Plan ready | `Ctrl+X` | Execute the ready plan |
+| Composer | `Up`, `Ctrl+R` | Recall or search earlier prompts |
+| Composer | `Shift+Tab` | Cycle approval mode |
+| Composer | `Ctrl+P` | Toggle plan mode |
+| Composer | `Ctrl+O` | Show or hide full tool output and reasoning |
+| Composer | `Ctrl+L` | Redraw the screen |
+| Composer | `F1` | Open help |
+| Chat | Wheel, `Page Up`, `Page Down` | Scroll |
+| Chat | `Ctrl+Home`, `Ctrl+End` | Jump to the first or latest message |
+| Chat | Drag | Select and copy text |
+| Chat | Click a step | Show or hide its output |
 | Plan question | `1` to `9`, arrows, `Enter`, `Space` | Select an option |
 | Approval | `y` or `Enter` | Allow the pending action |
 | Approval | `n` or `Escape` | Deny the pending action |

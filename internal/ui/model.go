@@ -13,7 +13,6 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/colorprofile"
 
 	"github.com/AbhaySingh002/supremo/internal/api"
 	"github.com/AbhaySingh002/supremo/internal/commands"
@@ -88,23 +87,14 @@ const (
 	planPlaceholder     = "Describe what you want to plan"
 )
 
-// transcriptModel owns the conversation and how much of it has been handed to
-// the terminal's scrollback.
+// transcriptModel owns the conversation and the pane that shows it.
 type transcriptModel struct {
-	entries     []transcriptEntry
-	printed     int              // entries fully in the scrollback
-	lastPrinted *transcriptEntry // decides the gap before the next block
-	printQueue  []string
-	printing    bool
-	printHolds  int      // prints wait while the screen changes
-	live        []string // rendered entries that can still change
-	dirty       bool     // entries changed since live and the feed were rendered
-	deltas      deltaBuffer
-
-	transcriptMode bool // ctrl+o: the whole conversation, expanded
-	feed           viewport.Model
-	feedLines      []string
-	feedSettled    int
+	entries  []transcriptEntry
+	settled  int  // leading entries that can no longer change
+	dirty    bool // entries changed since the pane was refreshed
+	deltas   deltaBuffer
+	feed     feedPane
+	feedRows int // height of the pane at the last refresh
 }
 
 // composerModel owns the prompt editor, its history, and its menus.
@@ -190,8 +180,6 @@ type Model struct {
 	hint         string    // one-line notice, cleared by the next key press
 
 	width, height   int
-	sized           bool
-	colors          colorprofile.Profile
 	spinner         spinner.Model
 	spinnerTicking  bool
 	terminalFocused bool
@@ -230,7 +218,6 @@ func New(client api.Client, workspace, sessionID string, options Options) Model 
 		suggestions = append(suggestions, selectors.Command{Name: command.Name, Description: command.Description})
 	}
 	m := Model{
-		transcriptModel: transcriptModel{feed: viewport.New()},
 		composerModel: composerModel{
 			input:       input,
 			palette:     selectors.NewCommandMenu(suggestions),
@@ -249,7 +236,6 @@ func New(client api.Client, workspace, sessionID string, options Options) Model 
 		pickSession:     options.PickSession,
 		width:           80,
 		height:          24,
-		colors:          colorprofile.TrueColor,
 		spinner:         spinner.New(),
 		keys:            keys,
 		help:            help.New(),
@@ -336,7 +322,7 @@ func (m Model) busy() bool {
 // openSurface gives a dialog the input focus.
 func (m *Model) openSurface(kind surfaceKind) {
 	m.surface = kind
-	m.paletteOpen, m.transcriptMode = false, false
+	m.paletteOpen = false
 	m.overlayError = ""
 	m.closeMentionMenu()
 	m.input.Blur()
@@ -360,7 +346,7 @@ func (m *Model) closeSurface() tea.Cmd {
 // layout sizes every component for the current terminal.
 func (m *Model) layout() {
 	m.width, m.height = max(1, m.width), max(1, m.height)
-	m.input.SetWidth(max(1, m.width-m.composerPromptWidth()-1))
+	m.input.SetWidth(max(1, m.composerWidth()-m.composerPromptWidth()))
 	m.input.SetHeight(min(m.maxComposerRows(), composerRows(m.input)))
 	m.realignComposer()
 	menuRows := max(1, min(10, m.height/3))
@@ -368,7 +354,7 @@ func (m *Model) layout() {
 	m.mentionMenu.SetSize(m.textWidth(), menuRows)
 	m.overlayInput.SetWidth(max(8, m.cardWidth()-6))
 	m.help.SetWidth(m.textWidth())
-	m.diffViewport.SetWidth(m.width)
+	m.diffViewport.SetWidth(m.textWidth())
 	m.diffViewport.SetHeight(max(1, m.height-3))
 	if m.selector != nil {
 		m.selector.SetSize(m.cardWidth()-m.styles.Overlay.GetHorizontalFrameSize(), m.cardHeight()-m.styles.Overlay.GetVerticalFrameSize())
@@ -377,7 +363,7 @@ func (m *Model) layout() {
 
 // cardWidth and cardHeight bound dialogs to a readable size.
 func (m Model) cardWidth() int  { return max(12, min(92, m.textWidth())) }
-func (m Model) cardHeight() int { return max(3, min(24, m.liveRows()-1)) }
+func (m Model) cardHeight() int { return max(3, min(24, m.height-max(2, m.height/4))) }
 
 func (m Model) maxComposerRows() int { return min(10, max(1, m.height/4)) }
 
