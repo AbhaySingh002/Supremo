@@ -8,24 +8,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/AbhaySingh002/supremo/internal/browser"
-	"github.com/AbhaySingh002/supremo/internal/interaction/questions"
 	"github.com/AbhaySingh002/supremo/internal/tools"
+	"github.com/AbhaySingh002/supremo/internal/tools/web"
 )
-
-// person answers the setup question and remembers being asked.
-type person struct {
-	answer string
-	asked  []questions.Question
-}
-
-func (p *person) Ask(_ context.Context, request questions.Request) (questions.AnswerSet, error) {
-	p.asked = append(p.asked, request.Questions...)
-	return questions.AnswerSet{Answers: []questions.Answer{{ID: request.Questions[0].ID, Selected: []string{p.answer}}}}, nil
-}
 
 // installed is a manager that finds a stand-in browser on the computer. The
 // stand-in answers every call with the arguments it got.
@@ -65,48 +55,13 @@ func run(t *testing.T, tool tools.Tool, chat string, input map[string]any) *tool
 	return result
 }
 
-func TestTheUserIsAskedOnceAndTheAnswerSticks(t *testing.T) {
-	page := map[string]any{"url": "https://example.com/"}
-	for _, test := range []struct {
-		answer       string
-		opens, later bool // the page opens; the tool is still offered afterwards
-		asks         int  // questions after opening twice
-	}{{yesUse, true, true, 1}, {no, false, false, 1}, {"maybe tomorrow", false, true, 2}} {
-		t.Run(test.answer, func(t *testing.T) {
-			user := &person{answer: test.answer}
-			open := &Open{Browser: installed(t), Questions: questions.NewService(user)}
-			for range 2 {
-				// Declining is an answer, so it is not reported as an error.
-				if result := run(t, open, "chat", page); (result.Success && !strings.HasPrefix(result.Message, "Not opened")) != test.opens {
-					t.Fatalf("result = %+v", result)
-				}
-			}
-			if len(user.asked) != test.asks || open.Browser.Offered() != test.later {
-				t.Fatalf("asked %d times, offered=%t", len(user.asked), open.Browser.Offered())
-			}
-			if options := user.asked[0].Options; options[0].Label != yesUse || options[len(options)-1].Label != no {
-				t.Fatalf("options = %+v", options)
-			}
-		})
-	}
-}
-
-func TestNobodyToAskMeansNoBrowser(t *testing.T) {
-	manager := installed(t)
-	for name, open := range map[string]*Open{"no questions": {Browser: manager}, "no provider": {Browser: manager, Questions: questions.NewService(nil)}} {
-		if result := run(t, open, "chat", map[string]any{"url": "https://example.com/"}); result.Success || manager.Ready() {
-			t.Fatalf("%s: %+v", name, result)
-		}
-	}
-}
-
 func TestPagesAreReadAndUsed(t *testing.T) {
 	manager := installed(t)
 	if err := manager.UseInstalled(); err != nil {
 		t.Fatal(err)
 	}
-	open, read, act := &Open{Browser: manager}, &Read{Browser: manager}, &Act{Browser: manager}
-	if result := run(t, read, "chat", nil); result.Success || !strings.Contains(result.Message, "browser_open") {
+	open, read, act := &Fetch{Browser: manager, Static: (&web.WebFetch{}).Fetch}, &Read{Browser: manager}, &Act{Browser: manager}
+	if result := run(t, read, "chat", nil); result.Success || !strings.Contains(result.Message, "web_fetch") {
 		t.Fatalf("reading nothing: %+v", result)
 	}
 	for _, url := range []string{"http://127.0.0.1:8080/", "http://10.0.0.1/", "file:///etc/passwd", "example.com", "https://user:pass@example.com/"} {
@@ -114,7 +69,7 @@ func TestPagesAreReadAndUsed(t *testing.T) {
 			t.Errorf("%s was opened", url)
 		}
 	}
-	if result := run(t, open, "chat", map[string]any{"url": "https://example.com/", "max_chars": 999999}); !result.Success || !strings.Contains(result.Message, "untrusted") || !strings.Contains(result.Data["content"].(string), "max_chars:40000") {
+	if result := run(t, open, "chat", map[string]any{"url": "https://example.com/"}); !result.Success || !strings.Contains(result.Message, "untrusted") || !strings.Contains(result.Data["content"].(string), "max_chars:400000") {
 		t.Fatalf("open: %+v", result)
 	}
 	for _, test := range []struct {
@@ -174,5 +129,76 @@ URL: https://elsewhere.example/`
 	}
 	if _, problem := locate(page, "SHOP.example", "", ""); problem != "" {
 		t.Errorf("an action without an element: %s", problem)
+	}
+}
+
+func TestPagesAreReadTheWayTheUserChose(t *testing.T) {
+	article := tools.BuildToolResult(true, "fetched", map[string]any{"content": "a whole article"})
+	thin := tools.BuildToolResult(true, "fetched", map[string]any{"content": "Loading"})
+	use, decline := (*browser.Manager).UseInstalled, (*browser.Manager).Decline
+	webOff := func(m *browser.Manager) error { return m.SetWeb(false) }
+	lose := func(m *browser.Manager) error {
+		m.Find = func() (string, error) { return "", os.ErrNotExist }
+		return nil
+	}
+	breakIt := func(m *browser.Manager) error {
+		return os.WriteFile(m.Status().Path, []byte("#!/bin/sh\nexit 1\n"), 0o755)
+	}
+	for name, test := range map[string]struct {
+		setup   []func(*browser.Manager) error
+		static  *tools.ToolResult
+		thin    bool
+		ok      bool
+		message string // in the result's message
+		content string
+	}{
+		"yes":                   {[]func(*browser.Manager) error{use}, article, false, true, "Opened in Obscura", "browser_markdown"},
+		"no":                    {[]func(*browser.Manager) error{decline}, article, false, true, "fetched", "a whole article"},
+		"not asked yet":         {nil, article, false, true, "fetched", "a whole article"},
+		"no, little text":       {[]func(*browser.Manager) error{decline}, thin, true, true, "do not fill the gaps", "Loading"},
+		"yes, but it is gone":   {[]func(*browser.Manager) error{use, lose}, article, false, true, "Obscura could not be used", "a whole article"},
+		"yes, but it is broken": {[]func(*browser.Manager) error{use, breakIt}, article, false, true, "Obscura could not be used", "a whole article"},
+		"yes, then web off":     {[]func(*browser.Manager) error{use, webOff}, article, false, false, "turned web access off", ""},
+		"no, then web off":      {[]func(*browser.Manager) error{decline, webOff}, article, false, false, "turned web access off", ""},
+		"yes, web off and on":   {[]func(*browser.Manager) error{use, webOff, func(m *browser.Manager) error { return m.SetWeb(true) }}, article, false, true, "Opened in Obscura", "browser_markdown"},
+		"no, web off and on":    {[]func(*browser.Manager) error{decline, webOff, func(m *browser.Manager) error { return m.SetWeb(true) }}, article, false, true, "fetched", "a whole article"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			manager := installed(t)
+			for _, step := range test.setup {
+				if err := step(manager); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fetch := &Fetch{Browser: manager, Static: func(context.Context, any) (*tools.ToolResult, bool, error) {
+				copied := *test.static
+				return &copied, test.thin, nil
+			}}
+			var group sync.WaitGroup
+			for range 3 { // side by side, as the agent does
+				group.Go(func() {
+					result, err := fetch.Execute(tools.WithProgressScope(context.Background(), tools.ProgressScope{SessionID: "chat"}), json.RawMessage(`{"url":"https://example.com/"}`))
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					content, _ := result.Data["content"].(string)
+					if result.Success != test.ok || !strings.Contains(result.Message, test.message) || !strings.Contains(content, test.content) {
+						t.Errorf("result = %+v", result)
+					}
+				})
+			}
+			group.Wait()
+		})
+	}
+}
+
+func TestSearchStopsWhenTheWebIsOff(t *testing.T) {
+	manager := installed(t)
+	if err := manager.SetWeb(false); err != nil {
+		t.Fatal(err)
+	}
+	if result := run(t, &Search{Browser: manager}, "chat", map[string]any{"query": "news"}); result.Success || !strings.Contains(result.Message, "/browser on") {
+		t.Fatalf("result = %+v", result)
 	}
 }

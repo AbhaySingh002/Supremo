@@ -43,7 +43,7 @@ func TestWebFetchExtractsReadableMarkdown(t *testing.T) {
 		}, nil
 	})
 
-	result, err := (&WebFetch{client: client}).Execute(context.Background(), map[string]any{"url": "https://example.com/article"})
+	result, _, err := (&WebFetch{client: client}).Fetch(context.Background(), map[string]any{"url": "https://example.com/article"})
 	if err != nil || !result.Success {
 		t.Fatalf("web_fetch failed: %#v, %v", result, err)
 	}
@@ -82,7 +82,7 @@ func TestWebFetchRejectsBadResponsesAndHonorsContext(t *testing.T) {
 				Request:    req,
 			}, nil
 		})
-		result, err := (&WebFetch{client: client}).Execute(context.Background(), map[string]any{"url": "https://example.com"})
+		result, _, err := (&WebFetch{client: client}).Fetch(context.Background(), map[string]any{"url": "https://example.com"})
 		if err != nil || result.Success || !strings.Contains(result.Message, "503") {
 			t.Fatalf("unexpected status result: %#v, %v", result, err)
 		}
@@ -98,7 +98,7 @@ func TestWebFetchRejectsBadResponsesAndHonorsContext(t *testing.T) {
 				Request:       req,
 			}, nil
 		})
-		result, err := (&WebFetch{client: client}).Execute(context.Background(), map[string]any{"url": "https://example.com"})
+		result, _, err := (&WebFetch{client: client}).Fetch(context.Background(), map[string]any{"url": "https://example.com"})
 		if err != nil || result.Success || !strings.Contains(result.Message, "5 MiB") {
 			t.Fatalf("unexpected limit result: %#v, %v", result, err)
 		}
@@ -110,7 +110,7 @@ func TestWebFetchRejectsBadResponsesAndHonorsContext(t *testing.T) {
 		client := webHTTPClientFunc(func(request *http.Request) (*http.Response, error) {
 			return nil, request.Context().Err()
 		})
-		_, err := (&WebFetch{client: client}).Execute(ctx, map[string]any{"url": "https://example.com"})
+		_, _, err := (&WebFetch{client: client}).Fetch(ctx, map[string]any{"url": "https://example.com"})
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("error = %v, want context canceled", err)
 		}
@@ -242,11 +242,29 @@ func TestWebFetchClientChecksRedirectsWithoutEnvironmentProxy(t *testing.T) {
 	}
 }
 
-func TestWebFetchSchemaIncludesTimeoutDefault(t *testing.T) {
-	properties := (&WebFetch{}).Schema().(map[string]any)["properties"].(map[string]any)
-	timeout := properties["timeout_seconds"].(map[string]any)
-	if timeout["default"] != 12 {
-		t.Fatalf("timeout default = %#v, want 12", timeout["default"])
+func TestWebFetchKnowsWhenABrowserWouldHelp(t *testing.T) {
+	prose := "<p>" + strings.Repeat("A long enough paragraph of ordinary prose. ", 12) + "</p>"
+	for name, test := range map[string]struct {
+		status int
+		body   string
+		want   bool
+	}{
+		"article":           {200, "<html><body><article>" + prose + "</article><script>x()</script></body></html>", false},
+		"short, no scripts": {200, "<html><body><h1>Example Domain</h1><p>For use in examples.</p></body></html>", false},
+		"JavaScript shell":  {200, `<html><body><div id="root"><p>Loading, please wait.</p></div><SCRIPT src="/app.js"></SCRIPT></body></html>`, true},
+		"empty":             {200, `<html><body><div id="root"></div><script src="/app.js"></script></body></html>`, true},
+		"only a footer":     {200, `<html><body><div id="app"></div><footer><p>© 2026. All rights reserved</p><p>` + strings.Repeat(`<a href="https://bank.example/a/very/long/address/to/terms.page">Terms</a> `, 6) + `</p></footer><script src="/app.js"></script></body></html>`, true},
+		"refuses us":        {403, "no", true},
+		"does not exist":    {404, "no", false},
+		"asks us to wait":   {429, "no", false},
+		"server is down":    {503, "no", false},
+	} {
+		client := webHTTPClientFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: test.status, Status: http.StatusText(test.status), Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader(test.body)), Request: req}, nil
+		})
+		if result, needsBrowser, err := (&WebFetch{client: client}).Fetch(context.Background(), map[string]any{"url": "https://example.com/"}); err != nil || needsBrowser != test.want {
+			t.Errorf("%s: needs browser = %t, %v, %+v", name, needsBrowser, err, result)
+		}
 	}
 }
 
@@ -261,7 +279,7 @@ func mustURL(t *testing.T, value string) *url.URL {
 
 func TestWebFetch_InvalidURLRecoveryHint(t *testing.T) {
 	tool := &WebFetch{}
-	res, err := tool.Execute(context.Background(), map[string]any{"url": "golang best practices 2026"})
+	res, _, err := tool.Fetch(context.Background(), map[string]any{"url": "golang best practices 2026"})
 	if err != nil || res.Success {
 		t.Fatalf("expected failed result for keywords, got %v, %#v", err, res)
 	}

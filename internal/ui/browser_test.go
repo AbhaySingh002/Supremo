@@ -11,12 +11,14 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/AbhaySingh002/supremo/internal/api"
+	"github.com/AbhaySingh002/supremo/internal/ui/plan"
 )
 
 // browserClient plays the backend's part of a browser setup.
 type browserClient struct {
 	api.Client
 	status api.Browser
+	after  api.Browser // the state once an action is done
 	action string
 	err    error
 }
@@ -27,7 +29,7 @@ func (c *browserClient) BrowserStatus(context.Context, api.BrowserStatusRequest)
 
 func (c *browserClient) ConfigureBrowser(_ context.Context, request api.ConfigureBrowserRequest) (api.Browser, error) {
 	c.action = request.Action
-	return api.Browser{Choice: "on", Installed: true, Version: "v0.3.0"}, c.err
+	return c.after, c.err
 }
 
 func openBrowserDialog(t *testing.T, client *browserClient) *uiTest {
@@ -53,13 +55,53 @@ func (u *uiTest) finish(cmd tea.Cmd) {
 	u.Fatal("no setup was started")
 }
 
-func TestBrowserDialogOffersYesAndNo(t *testing.T) {
-	client := &browserClient{status: api.Browser{Supported: true, Latest: "v0.3.0", Size: 68_300_000}}
-	u := openBrowserDialog(t, client)
-	u.want("dialog", u.view(), "Add a web browser", "❯ 1. Yes, download v0.3.0", "68 MB", "2. No, keep Supremo as it is")
+func TestTheQuestionIsAskedOnceAtTheStart(t *testing.T) {
+	fresh := api.Browser{Supported: true}
+	for name, test := range map[string]struct {
+		status api.Browser
+		asks   bool
+	}{
+		"new user":        {fresh, true},
+		"own copy":        {api.Browser{Supported: true, Installed: true, Version: "v0.2.9"}, true},
+		"said yes":        {api.Browser{Supported: true, Installed: true, Choice: "on"}, false},
+		"said no":         {api.Browser{Supported: true, Choice: "off"}, false},
+		"no build for it": {api.Browser{}, false},
+	} {
+		if msg := checkBrowserChoiceCmd(context.Background(), &browserClient{status: test.status})(); (msg != nil) != test.asks {
+			t.Errorf("%s: %#v", name, msg)
+		}
+	}
+
+	client := &browserClient{status: fresh}
+	u := newUITest(t, 100, 36)
+	u.m.client = client
+	ask := func() (Model, tea.Cmd) {
+		m, cmd := u.m.Update(browserUndecidedMsg{status: fresh})
+		return m.(Model), cmd
+	}
+	u.m.input.SetValue("already typing")
+	if m, _ := ask(); m.surface != surfaceNone || m.undecided != nil {
+		t.Fatal("the question interrupted the user")
+	}
+	u.m.input.SetValue("")
+	u.m, _ = ask()
+	u.want("question", u.view(), "Add Obscura to Supremo?", "❯ 1. Yes, download it", "about 70 MB", "2. No, use the normal web reader", "/browser download")
 	u.key("down")
-	u.want("dialog", u.view(), "❯ 2. No")
-	u.key("up")
+	u.send(browserStatusMsg{status: api.Browser{Supported: true, Latest: "v0.3.0", Size: 68_300_000}})
+	u.want("question", u.view(), "68 MB", "❯ 2. No")
+	m, cmd := u.m.update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	u.m = m
+	client.after = api.Browser{Supported: true, Choice: "off"}
+	u.finish(cmd)
+	if client.action != api.BrowserOff || u.m.surface != surfaceNone {
+		t.Fatalf("closing it gave %q", client.action)
+	}
+	u.want("chat", u.chat(), "normal reader", "/browser download adds Obscura")
+}
+
+func TestSayingYesDownloadsWithProgress(t *testing.T) {
+	client := &browserClient{status: api.Browser{Supported: true, Latest: "v0.3.0", Size: 68_300_000}, after: api.Browser{Choice: "on", Installed: true, Version: "v0.3.0"}}
+	u := openBrowserDialog(t, client)
 	m, cmd := u.m.update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	u.m = m
 	u.send(browserProgressMsg{status: api.Browser{Phase: "downloading", Done: 34_000_000, Total: 68_000_000}})
@@ -68,40 +110,53 @@ func TestBrowserDialogOffersYesAndNo(t *testing.T) {
 	if client.action != api.BrowserInstall || u.m.surface != surfaceNone {
 		t.Fatalf("action %q surface %v", client.action, u.m.surface)
 	}
-	u.want("chat", u.chat(), "Browser ready: Obscura v0.3.0")
+	u.want("chat", u.chat(), "opens pages in Obscura v0.3.0")
 }
 
-func TestBrowserDialogAnswersToAClick(t *testing.T) {
-	client := &browserClient{status: api.Browser{Supported: true, Latest: "v0.3.0"}}
-	u := openBrowserDialog(t, client)
-	for y, row := range u.rows() {
-		if strings.Contains(row, "2. No, keep") {
-			m, cmd := u.m.update(tea.MouseClickMsg{X: 30, Y: y, Button: tea.MouseLeft})
-			u.m = m
-			u.finish(cmd)
-		}
-	}
-	if client.action != api.BrowserOff || u.m.surface != surfaceNone {
-		t.Fatalf("action %q surface %v", client.action, u.m.surface)
-	}
-	u.want("status line", u.view(), "/browser adds one any time")
-}
-
-func TestBrowserDialogFitsTheState(t *testing.T) {
+func TestBrowserMenuFitsTheState(t *testing.T) {
 	for name, test := range map[string]struct {
 		status        api.Browser
 		want, without []string
 	}{
-		"own copy":      {api.Browser{Supported: true, Installed: true, Version: "v0.2.9", Latest: "v0.3.0", Upgrade: true}, []string{"already on this computer", "Yes, use it", "Yes, download the newest v0.3.0", "No, keep"}, []string{"Remove"}},
-		"ready":         {api.Browser{Supported: true, Installed: true, Managed: true, Choice: "on", Version: "v0.3.0", Latest: "v0.3.0"}, []string{"v0.3.0 is ready", "This is the newest", "Turn it off", "Remove it"}, []string{"upgrade"}},
-		"upgrade":       {api.Browser{Supported: true, Installed: true, Managed: true, Choice: "on", Version: "v0.2.9", Latest: "v0.3.0", Upgrade: true}, []string{"Yes, upgrade to v0.3.0", "Remove it"}, nil},
-		"offline":       {api.Browser{Supported: true}, []string{"Yes, download", "about 70 MB"}, nil},
-		"no build here": {api.Browser{}, []string{"No browser for this computer", "Close"}, []string{"Yes"}},
+		"obscura, own":     {api.Browser{Supported: true, Installed: true, Choice: "on", Version: "v0.2.9", Latest: "v0.3.0", Upgrade: true}, []string{"on, with Obscura v0.2.9", "❯ 1. Close", "Upgrade to Obscura v0.3.0", "Stop using Obscura", "Turn web access off"}, []string{"Remove"}},
+		"obscura, managed": {api.Browser{Supported: true, Installed: true, Managed: true, Choice: "on", Version: "v0.3.0"}, []string{"Remove Obscura from this computer"}, []string{"Upgrade"}},
+		"normal":           {api.Browser{Supported: true, Choice: "off", Latest: "v0.3.0"}, []string{"on, with the normal reader", "Download Obscura v0.3.0", "Turn web access off"}, []string{"Stop using", "Remove"}},
+		"off":              {api.Browser{Supported: true, Installed: true, Choice: "on", WebOff: true, Version: "v0.3.0"}, []string{"Web access is off", "Turn web access on", "with Obscura v0.3.0"}, []string{"Turn web access off"}},
+		"no build here":    {api.Browser{}, []string{"no version for this system", "Turn web access off"}, []string{"Download"}},
 	} {
 		u := openBrowserDialog(t, &browserClient{status: test.status})
 		u.want(name, u.view(), test.want...)
 		u.reject(name, u.view(), test.without...)
 	}
+}
+
+func TestBrowserWordsAndClicks(t *testing.T) {
+	yes := api.Browser{Supported: true, Installed: true, Choice: "on", Version: "v0.3.0"}
+	off := yes
+	off.WebOff = true
+	client := &browserClient{status: yes, after: off}
+	u := openBrowserDialog(t, client)
+	for y, row := range u.rows() {
+		if strings.Contains(row, "Turn web access off") {
+			m, cmd := u.m.update(tea.MouseClickMsg{X: 30, Y: y, Button: tea.MouseLeft})
+			u.m = m
+			u.finish(cmd)
+		}
+	}
+	if client.action != api.WebOff {
+		t.Fatalf("the click gave %q", client.action)
+	}
+	u.want("chat", u.chat(), "Web access is off", "/browser on")
+
+	client.after = yes
+	u.m.input.SetValue("/browser on")
+	m, cmd := u.m.update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	u.m = m
+	u.finish(cmd)
+	if client.action != api.WebOn {
+		t.Fatalf("/browser on gave %q", client.action)
+	}
+	u.want("chat", u.chat(), "opens pages in Obscura v0.3.0")
 }
 
 func TestFailedOrStoppedSetupKeepsTheUserInCharge(t *testing.T) {
@@ -121,32 +176,24 @@ func TestFailedOrStoppedSetupKeepsTheUserInCharge(t *testing.T) {
 	u.reject("chat", u.view(), "canceled")
 }
 
-func TestTheAgentsQuestionTakesArrowsAndClicks(t *testing.T) {
+func TestAgentQuestionsAnswerToAClick(t *testing.T) {
 	u := newUITest(t, 100, 40)
-	u.m.client = &browserClient{status: api.Browser{Phase: "downloading", Done: 10, Total: 40}}
 	u.startRun()
-	data, _ := json.Marshal(api.QuestionRequest{Questions: []api.Question{{ID: browserQuestion, Header: "Browser", Question: "This page needs a real browser. Add Obscura to Supremo?",
-		Options: []api.QuestionOption{{Label: "Yes, download it", Description: "68 MB"}, {Label: "No, keep Supremo as it is"}}}}})
+	data, _ := json.Marshal(api.QuestionRequest{Questions: []api.Question{{ID: "db", Header: "Database", Question: "Which one?",
+		Options: []api.QuestionOption{{Label: "Postgres"}, {Label: "SQLite"}}}}})
 	u.event(api.EventInteractionRequest, api.InteractionEvent{InteractionID: "i", RunID: "run", Kind: "question", Data: data})
-	u.want("question", u.view(), "BROWSER", "❯ 1. Yes, download it", "2. No, keep Supremo")
-	u.reject("question", u.view(), "PLAN DECISION")
-	var answer tea.Cmd
+	u.want("question", u.view(), "DATABASE", "❯ 1. Postgres")
 	for y, row := range u.rows() {
-		if strings.Contains(row, "1. Yes, download it") {
-			u.m, answer = u.m.update(tea.MouseClickMsg{X: 20, Y: y, Button: tea.MouseLeft})
+		if strings.Contains(row, "2. SQLite") {
+			m, answer := u.m.update(tea.MouseClickMsg{X: 20, Y: y, Button: tea.MouseLeft})
+			u.m = m
+			if done, ok := answer().(plan.PlanDecisionCompletedMsg); !ok || done.Answers["db"] != "SQLite" {
+				t.Fatalf("the click gave %#v", done)
+			}
+			return
 		}
 	}
-	if answer == nil {
-		t.Fatal("the click was ignored")
-	}
-	u.send(answer())
-	if u.m.surface != surfaceNone || !u.m.browserSetup {
-		t.Fatalf("surface %v setup %t", u.m.surface, u.m.browserSetup)
-	}
-	u.send(browserProgressMsg{status: api.Browser{Phase: "downloading", Done: 10, Total: 40}})
-	u.want("while downloading", u.view(), "Downloading the browser 25%")
-	u.send(browserProgressMsg{status: api.Browser{Choice: "on", Installed: true}})
-	u.want("afterwards", u.view(), "Opening the page")
+	t.Fatal("no second option")
 }
 
 func TestBrowserStepsReadNaturally(t *testing.T) {
@@ -154,6 +201,10 @@ func TestBrowserStepsReadNaturally(t *testing.T) {
 	for _, test := range []struct{ tool, arguments, output, want string }{
 		{"browser_open", `{"url":"https://example.com/"}`, "Navigated", "✓ Open https://example.com/"},
 		{"browser_open", `{"url":"https://example.com/"}`, "Not opened: the user chose not to add a browser.", "· not opened"},
+		{"web_fetch", `{"url":"https://example.com/"}`, "Web content fetched", "✓ Fetch https://example.com/"},
+		{"web_fetch", `{"url":"https://example.com/"}`, "Opened in Obscura: Navigated", "· with Obscura"},
+		{"web_fetch", `{"url":"https://example.com/"}`, "fetched. The page gave little text. If", "· little text"},
+		{"web_search", `{"query":"India news"}`, "Found", "✓ Search the web India news"},
 		{"browser_read", `{"show":"controls"}`, "Read", "✓ Read the open page"},
 		{"browser_act", `{"action":"click","ref":"e1-1","name":"Learn more","site":"example.com"}`, "Clicked", `✓ Click "Learn more" on example.com`},
 		{"browser_act", `{"action":"fill","ref":"e1-1","name":"City","value":"Pune","site":"example.com"}`, "Filled", `✓ Fill Pune into "City" on example.com`},

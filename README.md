@@ -42,13 +42,18 @@ Releases before v2.1.9 do not have `supremo update`; run the install command abo
 
 #### Web browser (optional)
 
-```sh
-supremo browser install   # add it, or upgrade to the newest version
-supremo browser           # show its state
-supremo browser remove    # delete it again
-```
+While installing, or the first time you start it, Supremo asks once whether to add [Obscura](https://github.com/h4ckf0r0day/obscura), a small open-source browser (Apache-2.0).
 
-Supremo can use [Obscura](https://github.com/h4ckf0r0day/obscura), a small open-source browser (Apache-2.0), for pages that need JavaScript, clicking, or filling in forms. You can also type `/browser` in a chat, or just say yes when Supremo asks. If you say no, nothing is downloaded and everything else works the same.
+- **Yes:** Supremo opens every web page in Obscura, so it can read pages that need JavaScript, click, and fill in forms.
+- **No:** nothing is downloaded, and Supremo reads pages with its normal reader.
+
+| In a chat | In the shell | What it does |
+| :--- | :--- | :--- |
+| `/browser` | `supremo browser` | Show what is in use and what you can change |
+| `/browser off` | `supremo browser off` | Stop all web access: no search, no pages |
+| `/browser on` | `supremo browser on` | Bring it back, with the reader you chose |
+| `/browser download` | `supremo browser download` | Add Obscura later |
+| `/browser upgrade`, `/browser remove` | `supremo browser upgrade`, `remove` | Upgrade or delete it |
 
 <details>
 <summary><strong>Build via Go or from Source</strong></summary>
@@ -101,8 +106,8 @@ supremo
 | **🔐 Workspace Trust & Restricted Mode** | Claude Code-style interactive trust prompts and restricted execution safeguards for untrusted directories. |
 | **📊 Exact Token Accounting** | Live token meter (`0k/1048k`). Precise request envelopes compiled before dispatch. |
 | **⚡ Modern Charm v2 TUI** | Powered by `bubbletea/v2`, `lipgloss/v2`, and `bubbles/v2`. Smooth animations and OS task progress bars. |
-| **🌐 Web Search & Documentation Fetch** | Built-in DuckDuckGo search (`web_search`) and HTML article extraction (`web_fetch`) with SSRF filtering and NAT64 IPv6 support. |
-| **🧿 Optional Real Browser** | Say yes once and Supremo sets up Obscura for macOS, Linux, or Windows, then opens JavaScript pages and, with your approval, clicks and fills in forms. |
+| **🌐 Web Search & Documentation Fetch** | Built-in DuckDuckGo search (`web_search`) and page reading (`web_fetch`, in Obscura if you added it) with SSRF filtering and NAT64 IPv6 support. |
+| **🧿 Optional Real Browser** | Say yes once and Supremo sets up Obscura for macOS, Linux, or Windows, opens every page in it and, with your approval, clicks and fills in forms. |
 | **🛡️ Safe by Construction** | CAS filesystem locking, atomic writes, and tiered approval gates (`batman`, `strict`, `superman`, `dry-run`). |
 | **🧭 Plan Mode & AST Shell Validation** | Draft architectural plans (<kbd>Ctrl</kbd>+<kbd>T</kbd>) with safe read-only shell commands validated by AST parser (`mvdan.cc/sh/v3/syntax`). |
 | **🤖 Isolated Subagents** | Delegate sub-tasks to child agent sessions with scoped authority. |
@@ -133,7 +138,7 @@ supremo
 | `/plan [goal]` | Toggle Plan Mode or research objective |
 | `/trust [allow]` | View or grant workspace trust |
 | `/diff` | Interactive workspace diff viewer |
-| `/browser` | Add, upgrade, or remove the web browser |
+| `/browser [on\|off]` | Turn web access on or off, or add the Obscura browser |
 | `/tasks` | Inspect durable tasks, checklists, and plan state |
 | `/resume` / `/session` | Search, switch, or delete earlier chats |
 | `/new` | Start a new chat |

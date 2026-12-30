@@ -22,7 +22,7 @@ func (s *Service) BrowserStatus(ctx context.Context, request api.BrowserStatusRe
 	}
 	status, progress := s.browser.Status(), s.browser.Progress()
 	out := api.Browser{
-		Choice: string(status.Choice), Version: status.Version, Installed: status.Path != "", Managed: status.Managed, Supported: s.browser.Supported() == nil,
+		Choice: string(status.Choice), WebOff: status.WebOff, Version: status.Version, Installed: status.Path != "", Managed: status.Managed, Supported: s.browser.Supported() == nil,
 		Phase: string(progress.Phase), Done: progress.Done, Total: progress.Total,
 	}
 	if request.CheckLatest && out.Supported {
@@ -46,7 +46,9 @@ func (s *Service) ConfigureBrowser(ctx context.Context, request api.ConfigureBro
 	case api.BrowserUse:
 		err = s.browser.UseInstalled()
 	case api.BrowserOff:
-		err = s.browser.TurnOff()
+		err = s.browser.Decline()
+	case api.WebOn, api.WebOff:
+		err = s.browser.SetWeb(request.Action == api.WebOn)
 	case api.BrowserRemove:
 		err = s.browser.Remove()
 	default:

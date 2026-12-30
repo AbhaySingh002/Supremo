@@ -24,6 +24,7 @@ type Choice struct {
 	Body    string
 	Options []Option
 	Cursor  int
+	NoMouse bool // drawn where clicks do not arrive
 }
 
 // Update moves the cursor. It returns the chosen option's ID once there is one.
@@ -80,5 +81,31 @@ func (c Choice) View(width int) string {
 	for i, option := range c.Options {
 		lines = append(lines, MenuRow(c.row(i), option.Note, false, i == c.Cursor, width))
 	}
-	return strings.Join(append(lines, "", quiet.Render(Truncate("↑↓ select · enter confirm · or click · esc close", width))), "\n")
+	help := "↑↓ select · enter confirm · or click · esc close"
+	if c.NoMouse {
+		help = "↑↓ select · enter confirm"
+	}
+	return strings.Join(append(lines, "", quiet.Render(Truncate(help, width))), "\n")
+}
+
+// BrowserQuestion asks whether Supremo should use Obscura. The installer and
+// the first start ask it in the same words.
+func BrowserQuestion(installed bool, version string, size int64) *Choice {
+	yes := Option{ID: "install", Label: "Yes, download it", Note: DownloadSize(size)}
+	if installed {
+		yes = Option{ID: "use", Label: "Yes, use it", Note: strings.TrimSpace(version + " is already on this computer")}
+	}
+	return &Choice{
+		Title:   "Add Obscura to Supremo?",
+		Body:    "A small open-source web browser. With it, Supremo reads any web page, even ones that need JavaScript, and can click and fill in forms for you.",
+		Options: []Option{yes, {ID: "off", Label: "No, use the normal web reader", Note: "add it later with /browser download"}},
+	}
+}
+
+// DownloadSize words a size in bytes, or a guess when it is not known.
+func DownloadSize(size int64) string {
+	if size <= 0 {
+		return "about 70 MB"
+	}
+	return fmt.Sprintf("%d MB", size/1_000_000)
 }

@@ -12,14 +12,18 @@ import (
 	"github.com/AbhaySingh002/supremo/internal/ui/components"
 )
 
-// browserDialog is /browser: what the browser's state is, and what the user
-// can do about it. While a setup runs, choice is nil and progress is shown.
+// browserDialog is /browser: how Supremo uses the web, and what the user can
+// change about it. While a change runs, choice is nil and progress is shown.
 type browserDialog struct {
-	status api.Browser
-	choice *components.Choice
-	action string // the running action
-	cancel context.CancelFunc
+	status  api.Browser
+	welcome bool // the question asked once, before any choice was made
+	choice  *components.Choice
+	action  string // the running action
+	cancel  context.CancelFunc
 }
+
+// browserUndecidedMsg says at the start that the user has not chosen yet.
+type browserUndecidedMsg struct{ status api.Browser }
 
 type browserStatusMsg struct {
 	status api.Browser
@@ -37,9 +41,6 @@ type browserDoneMsg struct {
 const (
 	browserPoll  = 250 * time.Millisecond
 	closeBrowser = "close"
-	// browserQuestion is the ID of the question the agent asks when it first
-	// needs the browser.
-	browserQuestion = "browser"
 )
 
 func (m *Model) openBrowser() tea.Cmd {
@@ -69,80 +70,104 @@ func pollBrowserCmd(ctx context.Context, client api.Client) tea.Cmd {
 	})
 }
 
-// browserChoice offers what makes sense for the browser's state.
+// checkBrowserChoiceCmd looks, without the network, whether the user still has
+// to choose. Nobody is asked for a browser that this computer cannot have.
+func checkBrowserChoiceCmd(ctx context.Context, client api.Client) tea.Cmd {
+	return func() tea.Msg {
+		if client == nil {
+			return nil
+		}
+		status, err := client.BrowserStatus(ctx, api.BrowserStatusRequest{})
+		if err != nil || status.Choice != "" || !status.Supported && !status.Installed {
+			return nil
+		}
+		return browserUndecidedMsg{status: status}
+	}
+}
+
+// welcomeBrowser asks the one-time question as soon as nothing is in the way:
+// not over another dialog, and not once the user has begun to work.
+func (m *Model) welcomeBrowser() tea.Cmd {
+	if m.undecided == nil || m.surface != surfaceNone {
+		return nil
+	}
+	status := *m.undecided
+	m.undecided = nil
+	if m.active != nil || m.input.Value() != "" {
+		return nil
+	}
+	m.openSurface(surfaceBrowser)
+	m.browser = &browserDialog{status: status, welcome: true, choice: components.BrowserQuestion(status.Installed, status.Version, status.Size)}
+	return browserStatusCmd(m.ctx, m.client) // fills in the download size
+}
+
+// browserChoice is the /browser menu: what is in use, and what can change.
 func browserChoice(status api.Browser) *components.Choice {
-	size := "about 70 MB"
-	if status.Size > 0 {
-		size = fmt.Sprintf("%d MB", status.Size/1_000_000)
+	if status.Choice == "" && !status.WebOff && (status.Supported || status.Installed) {
+		return components.BrowserQuestion(status.Installed, status.Version, status.Size)
 	}
-	leave := components.Option{ID: closeBrowser, Label: "Close"}
-	get := func(label string) components.Option {
-		return components.Option{ID: api.BrowserInstall, Label: strings.TrimSpace(label + " " + status.Latest), Note: size}
+	obscura := status.Choice == "on" && status.Installed
+	reader := "the normal reader"
+	if obscura {
+		reader = "Obscura " + status.Version
 	}
-	keep := components.Option{ID: api.BrowserOff, Label: "No, keep Supremo as it is"}
-	if status.Choice == "off" {
-		keep.ID = closeBrowser // already so
+	if status.WebOff {
+		return &components.Choice{Title: "Web access is off", Body: "Supremo cannot search the web or open pages.",
+			Options: []components.Option{{ID: api.WebOn, Label: "Turn web access on", Note: "with " + reader}, {ID: closeBrowser, Label: "Close"}}}
 	}
-	const about = "Obscura is a small open-source browser. With it, Supremo can open pages that need JavaScript, click, and fill in forms. It asks you before it changes anything on a page."
+	choice := &components.Choice{Title: "Web access is on, with " + reader, Options: []components.Option{{ID: closeBrowser, Label: "Close"}}}
+	add := func(id, label, note string) {
+		choice.Options = append(choice.Options, components.Option{ID: id, Label: label, Note: note})
+	}
+	size := components.DownloadSize(status.Size)
 	switch {
-	case status.Choice == "on" && status.Installed:
-		choice := &components.Choice{Title: "Browser: Obscura " + status.Version + " is ready", Body: "Ask Supremo to open or use a web page, and it will."}
-		switch {
-		case status.Upgrade:
-			choice.Options = append(choice.Options, get("Yes, upgrade to"))
-		case status.Latest != "":
-			choice.Body += " This is the newest version."
-		}
-		choice.Options = append(choice.Options, leave, components.Option{ID: api.BrowserOff, Label: "Turn it off"})
-		if status.Managed {
-			choice.Options = append(choice.Options, components.Option{ID: api.BrowserRemove, Label: "Remove it from this computer"})
-		}
-		return choice
+	case obscura && status.Upgrade:
+		add(api.BrowserInstall, "Upgrade to Obscura "+status.Latest, size)
+	case obscura:
 	case status.Installed:
-		choice := &components.Choice{Title: "Let Supremo use a web browser?", Body: about + "\n\nObscura " + status.Version + " is already on this computer."}
-		choice.Options = append(choice.Options, components.Option{ID: api.BrowserUse, Label: "Yes, use it", Note: "nothing to download"})
-		if status.Upgrade {
-			choice.Options = append(choice.Options, get("Yes, download the newest"))
-		}
-		choice.Options = append(choice.Options, keep)
-		return choice
-	case !status.Supported:
-		return &components.Choice{Title: "No browser for this computer", Body: "Obscura has no version for this system, so Supremo keeps reading pages the simple way.", Options: []components.Option{leave}}
+		add(api.BrowserUse, "Use Obscura "+status.Version, "already on this computer")
+	case status.Supported:
+		add(api.BrowserInstall, strings.TrimSpace("Download Obscura "+status.Latest), size)
+	default:
+		choice.Body = "Obscura has no version for this system."
 	}
-	return &components.Choice{Title: "Add a web browser to Supremo?", Body: about + "\n\nIt is downloaded from Obscura's GitHub page into Supremo's own folder, and you can remove it any time.",
-		Options: []components.Option{get("Yes, download"), keep}}
+	if obscura {
+		add(api.BrowserOff, "Stop using Obscura", "reads pages with the normal reader")
+	}
+	if status.Managed {
+		add(api.BrowserRemove, "Remove Obscura from this computer", "")
+	}
+	add(api.WebOff, "Turn web access off", "no search, no pages")
+	return choice
 }
 
 func (m Model) updateBrowser(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case browserUndecidedMsg:
+		m.undecided = &msg.status
 	case browserStatusMsg:
 		m.catalogBusy = false
-		if m.browser == nil {
+		if m.browser == nil || m.browser.action != "" {
 			return m, nil
 		}
 		if msg.err != nil {
+			if m.browser.choice != nil {
+				return m, nil // the question stands without the details
+			}
 			focus := m.closeSurface()
 			m.hint = "Could not check the browser: " + msg.err.Error()
 			return m, focus
 		}
-		m.browser.status, m.browser.choice = msg.status, browserChoice(msg.status)
+		choice := browserChoice(msg.status)
+		if m.browser.choice != nil { // the user may already be choosing
+			choice.Cursor = min(m.browser.choice.Cursor, len(choice.Options)-1)
+		}
+		m.browser.status, m.browser.choice = msg.status, choice
 	case browserProgressMsg:
 		if m.browser != nil && m.browser.action != "" {
 			m.browser.status = msg.status
 			return m, pollBrowserCmd(m.ctx, m.client)
 		}
-		if m.browserSetup && m.active != nil {
-			// The agent asked, the user agreed, and the run is waiting for it.
-			switch {
-			case msg.status.Phase != "":
-				m.activityText = browserProgressText(msg.status)
-			case msg.status.Choice == "on":
-				m.browserSetup, m.activityText = false, "Opening the page"
-				return m, nil
-			}
-			return m, pollBrowserCmd(m.ctx, m.client)
-		}
-		m.browserSetup = false
 	case browserDoneMsg:
 		if m.browser == nil {
 			return m, nil
@@ -153,20 +178,30 @@ func (m Model) updateBrowser(msg tea.Msg) (Model, tea.Cmd) {
 			return m, nil
 		}
 		focus := m.closeSurface()
-		switch msg.action {
-		case api.BrowserInstall, api.BrowserUse:
-			m.appendEntry(entryStatus, "Browser ready: Obscura "+msg.status.Version+". Ask Supremo to open a web page.")
-		case api.BrowserRemove:
-			m.appendEntry(entryStatus, "The browser was removed. /browser adds it again.")
-		case api.BrowserOff:
-			m.hint = "No browser. /browser adds one any time."
+		text := ""
+		switch status := msg.status; {
+		case status.WebOff:
+			text = "Web access is off: no search and no pages. /browser on brings it back."
+		case status.Choice == "":
+			m.undecided = &status // the web is on, but with which reader?
+			return m, focus
+		case status.Choice == "on" && status.Installed:
+			text = "Web access is on. Supremo opens pages in Obscura " + status.Version + "."
+		case status.Installed:
+			text = "Web access is on, with the normal reader. /browser switches to Obscura."
+		default:
+			text = "Web access is on, with the normal reader. /browser download adds Obscura any time."
 		}
+		m.appendEntry(entryStatus, text)
 		return m, focus
 	}
 	return m, nil
 }
 
 func (m Model) updateBrowserKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
+	if keyIs(msg, "esc") && m.browser != nil && m.browser.welcome && m.browser.choice != nil {
+		return m.runBrowser(api.BrowserOff) // closing the question is a No
+	}
 	if keyIs(msg, "esc") {
 		if m.browser != nil && m.browser.cancel != nil {
 			m.browser.cancel()
@@ -183,6 +218,9 @@ func (m Model) updateBrowserKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	return m.runBrowser(m.browser.choice.Update(msg))
 }
 
+// browserCommands are the words that may follow /browser.
+var browserCommands = map[string]string{"on": api.WebOn, "off": api.WebOff, "download": api.BrowserInstall, "upgrade": api.BrowserInstall, "remove": api.BrowserRemove}
+
 // runBrowser carries out the picked answer.
 func (m Model) runBrowser(action string) (Model, tea.Cmd) {
 	switch action {
@@ -190,6 +228,10 @@ func (m Model) runBrowser(action string) (Model, tea.Cmd) {
 		return m, nil
 	case closeBrowser:
 		return m, m.closeSurface()
+	}
+	if m.browser == nil {
+		m.openSurface(surfaceBrowser)
+		m.browser = &browserDialog{}
 	}
 	ctx, cancel := context.WithCancel(m.ctx)
 	m.browser.action, m.browser.choice, m.browser.cancel, m.overlayError = action, nil, cancel, ""
@@ -216,7 +258,7 @@ func browserProgressText(status api.Browser) string {
 	case "checking":
 		return "Checking the browser"
 	}
-	return "Setting up the browser"
+	return "Getting the web ready"
 }
 
 func (m Model) browserView(width int) string {

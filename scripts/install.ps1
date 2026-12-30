@@ -175,6 +175,13 @@ try {
     $env:Path = "$destination;$env:Path"
   }
 
+  # Optional browser. Supremo asks itself, with an arrow-key menu; it stays
+  # silent when the user has answered before. Older releases lack the question.
+  $supremo = Join-Path $destination "supremo.exe"
+  if (-not [Console]::IsOutputRedirected -and ((& $supremo --help) -match 'browser .*setup')) {
+    try { & $supremo browser setup } catch { Info "The browser can be added later with /browser download" }
+  }
+
   Write-Host ""
   Write-Host "  ✓ Supremo $version is ready!" -ForegroundColor Green
   Write-Host ""

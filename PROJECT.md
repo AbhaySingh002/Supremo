@@ -36,9 +36,9 @@ one-shot CLI -> app.AgentAPI -------------------------------┤
 | `internal/providers` | Provider registry, protocol adapters, streaming, retries, usage, and model catalogs |
 | `internal/tools` | Tool registry, descriptors, policy, approvals, execution, and activity |
 | `internal/tools/filesystem` | Path locks, read hashes, CAS mutations, atomic writes, rewind checkpoints, and the `grep` and `glob` search tools |
-| `internal/tools/web` | DuckDuckGo search (`web_search`) and HTML article extraction (`web_fetch`) with SSRF and NAT64 protection |
-| `internal/tools/browser` | `browser_open`, `browser_read`, and `browser_act`: consent, public-address checks, and matching an approved click against the page |
-| `internal/browser` | Optional Obscura browser: the user's choice, per-system download and verification, upgrades, removal, and one browser process per chat |
+| `internal/tools/web` | DuckDuckGo search (`web_search`) and the fast page reader behind `web_fetch`, with SSRF and NAT64 protection |
+| `internal/tools/browser` | The web tools by the user's choice: `web_fetch` in the browser or with the normal reader, `web_search`, and `browser_read` and `browser_act` for using the open page, matching an approved click against it |
+| `internal/browser` | Optional Obscura browser and web access: the user's choice, per-system download and verification, upgrades, removal, and one browser process per chat |
 | `internal/mcp` | Minimal Model Context Protocol client for a child process over stdio |
 | `internal/security` | Persistent workspace trust store, restricted mode gating, and startup interactive trust dialog |
 | `internal/hostexec` | Shell parsing, the allowlist-based read-only command validator, shell quoting, and command word splitting |

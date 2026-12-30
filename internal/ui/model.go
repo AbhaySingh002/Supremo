@@ -173,7 +173,7 @@ type Model struct {
 	retryAttempt int
 	agents       []api.Agent
 	todos        []api.TodoItem
-	browserSetup bool // the run is waiting for the browser to be set up
+	undecided    *api.Browser // the web question still to be asked
 	nextTaskID   int
 
 	quitting     bool
@@ -282,6 +282,7 @@ func (m Model) Init() tea.Cmd {
 		m.input.Focus(),
 		tea.RequestBackgroundColor,
 		initializeClientCmd(m.ctx, m.client, m.session.ID, m.sessionEpoch),
+		checkBrowserChoiceCmd(m.ctx, m.client),
 	)
 }
 

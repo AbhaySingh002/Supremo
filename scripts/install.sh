@@ -221,7 +221,13 @@ if [ "$in_path" = "false" ]; then
   fi
 fi
 
-# 7. Summary
+# 7. Optional browser. Supremo asks itself, with an arrow-key menu; it stays
+# silent when the user has answered before. Older releases lack the question.
+if [ -t 1 ] && "$DEST_DIR/supremo" --help 2>/dev/null | grep -q 'browser .*setup'; then
+  "$DEST_DIR/supremo" browser setup || true
+fi
+
+# 8. Summary
 printf "\n"
 printf "  %b%b✓ Supremo %s is ready!%b\n" "$BOLD" "$SUCCESS" "$VERSION" "$RESET"
 printf "\n"

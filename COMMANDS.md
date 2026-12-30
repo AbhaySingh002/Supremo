@@ -17,16 +17,17 @@ This reference covers the command-line interface (CLI), interactive slash comman
 | `supremo serve --listen 127.0.0.1:0` | Start the authenticated loopback API server |
 | `supremo update` or `supremo --update` | Install the latest release over the current binary |
 | `supremo update --check` | Report whether a newer release exists without installing it |
-| `supremo browser` | Show whether the optional web browser is on, its version, and the newest release |
-| `supremo browser install` or `upgrade` | Download the browser, or replace it with the newest release, and turn it on |
-| `supremo browser off` | Stop using the browser; a downloaded copy stays |
-| `supremo browser remove` | Delete the downloaded browser and turn it off |
+| `supremo browser` | Show whether web access is on, which reader is used, and the newest Obscura release |
+| `supremo browser on` or `off` | Turn all web access (search and pages) on or off |
+| `supremo browser download` or `upgrade` | Download the Obscura browser, or replace it with the newest release, and use it |
+| `supremo browser remove` | Delete the downloaded browser and use the normal reader |
+| `supremo browser setup` | Ask the one-time browser question; the install scripts run this |
 | `supremo --version` or `supremo version` | Print the version |
 | `supremo --help` | Print CLI usage |
 
 `update` downloads the latest published GitHub release for your platform, verifies it against the release's `checksums.txt`, and runs the new binary's `--version` before replacing the current one; any failure leaves the current binary in place. It works only for release builds (installed with the install script or a release archive). Builds from source or `go install` report a development version and must be updated the same way they were installed.
 
-`browser install` downloads [Obscura](https://github.com/h4ckf0r0day/obscura) (Apache-2.0, about 70 MB) from its GitHub release page into Supremo's data folder. The build is chosen for the system: macOS and Linux on Intel or ARM, and Windows (Windows on ARM runs the x86-64 build). The download is checked against the release's `SHA256SUMS` and must run once before it is used; any failure leaves the current state as it was. Linux needs glibc 2.35 or newer.
+`browser download` fetches [Obscura](https://github.com/h4ckf0r0day/obscura) (Apache-2.0, about 70 MB) from its GitHub release page into Supremo's data folder. The build is chosen for the system: macOS and Linux on Intel or ARM, and Windows (Windows on ARM runs the x86-64 build). The download is checked against the release's `SHA256SUMS` and must run once before it is used; any failure leaves the current state as it was. Linux needs glibc 2.35 or newer.
 
 Runtime flags are `--provider`, `--model`, `--endpoint`, and `--api-key`. They apply only to the current process. `serve` also accepts these flags plus `--listen` and `--debug`.
 
@@ -48,7 +49,9 @@ Runtime flags are `--provider`, `--model`, `--endpoint`, and `--api-key`. They a
 | `/copy` | Copy the last assistant response |
 | `/export [path]` | Export the current session as Markdown |
 | `/diff` | Open the workspace diff viewer |
-| `/browser` | Add, use, upgrade, turn off, or remove the web browser |
+| `/browser` | Show how Supremo uses the web and what can be changed |
+| `/browser on\|off` | Turn all web access on or off; `on` brings back the reader chosen before |
+| `/browser download\|upgrade\|remove` | Add, upgrade, or delete the Obscura browser |
 | `/exit` | Exit Supremo |
 
 ## Control runs and plans
@@ -135,5 +138,7 @@ Enter `! command` in the composer to run a local host-shell command in the works
 On startup in an unindexed or new directory, Supremo prompts with a Claude Code-style workspace trust dialog:
 - **Restricted Mode**: Prevents loading untrusted repository instruction files (`SUPREMO.md`, `AGENTS.md`, `CLAUDE.md`) and restricts tool permissions to protect your machine. A `RESTRICTED` badge is displayed in the TUI status bar.
 - **Trusted Mode**: Enables full tool access and automatically indexes workspace instructions.
-- The browser is off until you agree. The first time a page needs it, Supremo asks with a Yes/No list (arrow keys and Enter, or a click); the answer is kept in `browser/browser.json` in the data folder. After No, the model is no longer told about the browser until you turn it on with `/browser`. Opening and reading public pages needs no further approval; clicking, typing, and going back ask like any other risky action, naming the element and the site, and are refused if the page does not match. Each chat has its own browser process, which receives none of your API keys and closes after ten idle minutes. Local and private addresses stay blocked.
+- Supremo asks once, while it is installed or at its first start, whether to add Obscura. The answer is kept in `browser/browser.json` in the data folder. After Yes, `web_fetch` opens every page in Obscura; if Obscura itself fails, that page is read with the normal reader and the chat says so. After No, the normal reader is used, which cannot run JavaScript; the chat marks pages that gave "little text". Web search uses the normal search either way, because search engines answer Obscura with puzzles or wrong results; the pages it finds open in Obscura.
+- `/browser off` removes the web tools from the model. A shell command that uses the network still asks for approval like any other.
+- Reading public pages needs no approval. Clicking, typing, and going back ask like any other risky action, naming the element and the site, and are refused if the page does not match. Each chat has its own browser process, which receives none of your API keys and closes after ten idle minutes. Local and private addresses stay blocked.
 - Use `/trust` to view trust status or open the dialog, and `/trust allow` to grant trust permanently. Trust decisions are persisted atomically in `~/.supremo/trust.json`.

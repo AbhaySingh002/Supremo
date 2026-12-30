@@ -151,7 +151,7 @@ func standardCommands() []Command {
 		cmd("/config", "View, reload, or update embedding configuration", Config, configArgs),
 		cmd("/context", "Inspect compiled request context", Context, contextArgs),
 		cmd("/trust", "View or grant workspace trust", Trust, trustArgs),
-		cmd("/browser", "Add, upgrade, or remove the web browser", Browser, exact(0)),
+		cmd("/browser", "Turn web access on or off, or add the Obscura browser", Browser, browserArgs),
 	}
 }
 
@@ -240,4 +240,17 @@ func trustArgs(args []string) error {
 		return nil
 	}
 	return fmt.Errorf("usage: /trust [allow|status]")
+}
+
+func browserArgs(args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	if len(args) == 1 {
+		switch args[0] {
+		case "on", "off", "download", "upgrade", "remove":
+			return nil
+		}
+	}
+	return fmt.Errorf("usage: /browser [on|off|download|upgrade|remove]")
 }

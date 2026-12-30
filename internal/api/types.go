@@ -56,7 +56,8 @@ type Client interface {
 
 // Browser describes the optional web browser and any setup in progress.
 type Browser struct {
-	Choice    string `json:"choice,omitempty"` // "on", "off", or empty while undecided
+	Choice    string `json:"choice,omitempty"`  // "on", "off", or empty while undecided
+	WebOff    bool   `json:"web_off,omitempty"` // no web access at all
 	Version   string `json:"version,omitempty"`
 	Installed bool   `json:"installed"`
 	Managed   bool   `json:"managed"` // downloaded by Supremo, so it can be removed
@@ -80,8 +81,10 @@ type BrowserStatusRequest struct {
 const (
 	BrowserInstall = "install"
 	BrowserUse     = "use"
-	BrowserOff     = "off"
+	BrowserOff     = "off" // read pages without the browser
 	BrowserRemove  = "remove"
+	WebOn          = "web_on"
+	WebOff         = "web_off" // no web access, with or without the browser
 )
 
 type ConfigureBrowserRequest struct {

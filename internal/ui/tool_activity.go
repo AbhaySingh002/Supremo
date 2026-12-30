@@ -71,7 +71,9 @@ var toolVerbs = map[toolFamily]string{
 // verbFor names what a call does.
 func verbFor(tool string, args toolArgs) string {
 	switch tool {
-	case "browser_open":
+	case "web_search":
+		return "Search the web"
+	case "browser_open": // chats saved by v2.2.0
 		return "Open"
 	case "browser_read":
 		return "Read"
@@ -466,6 +468,17 @@ func toolSummary(family toolFamily, arguments, output string) string {
 		if strings.HasPrefix(first, "Not opened:") {
 			return "not opened"
 		}
+		notes := []string{}
+		switch {
+		case strings.HasPrefix(first, "Opened in Obscura:"):
+			notes = append(notes, "with Obscura")
+		case strings.HasPrefix(first, "Obscura could not be used"):
+			notes = append(notes, "without Obscura, which failed")
+		}
+		if strings.Contains(first, "gave little text") {
+			notes = append(notes, "little text")
+		}
+		return strings.Join(notes, " · ")
 	case toolSearch:
 		if first != "" && !strings.ContainsAny(first[:1], "{[") && !strings.HasPrefix(first, "Error:") {
 			// The rest of the line is advice to the model.

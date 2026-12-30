@@ -29,8 +29,6 @@ func registerBuiltinTools(registry *tools.Registry) error {
 		{&filesystem.RenameFile{}, writeFS("rename_file", true)},
 		{&filesystem.DeleteFile{}, tools.ToolMetadata{CanonicalName: "delete_file", Family: "filesystem", CapabilityTags: []string{"filesystem.write", "delete", "remove", "clean"}, Access: tools.ToolAccessDestructive, SideEffect: tools.ToolSideEffectWorkspace, RequiresApproval: true}},
 		{&terminal.ExecuteCommand{}, tools.ToolMetadata{CanonicalName: "execute_command", Family: "shell", CapabilityTags: []string{"shell.execute", "terminal", "command", "exec", "run", "open", "launch", "start", "serve", "process", "browse", "preview"}, Access: tools.ToolAccessDestructive, SideEffect: tools.ToolSideEffectProcess, RequiresApproval: true}},
-		{&web.WebFetch{}, tools.ToolMetadata{CanonicalName: "web_fetch", Family: "web", CapabilityTags: []string{"web.fetch", "fetch", "http", "url", "download"}, Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNetwork, ParallelSafe: true, PlanResearchSafe: true}},
-		{&web.WebSearch{}, tools.ToolMetadata{CanonicalName: "web_search", Family: "web", CapabilityTags: []string{"web.search", "search", "query", "find", "links"}, Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNetwork, ParallelSafe: true, PlanResearchSafe: true}},
 		{&tools.TodoWrite{}, tools.ToolMetadata{CanonicalName: "todo_write", Family: "task", CapabilityTags: []string{"task", "todo", "checklist"}, Access: tools.ToolAccessWrite, SideEffect: tools.ToolSideEffectWorkspace}},
 	}
 	for _, entry := range entries {
@@ -60,14 +58,16 @@ func registerSubagentTools(registry *tools.Registry, manager *agent.SubagentMana
 	return nil
 }
 
-// registerBrowserTools adds the optional browser. The model hears about it only
-// while the user has not turned it down.
-func registerBrowserTools(registry *tools.Registry, manager *browser.Manager, qService *questions.Service) error {
+// registerWebTools adds web search, the page reader, and the two tools for
+// using an open page. The model hears about the first two unless the user
+// turned the web off, and about the other two only while the browser is on.
+func registerWebTools(registry *tools.Registry, manager *browser.Manager) error {
 	entries := []struct {
 		tool tools.Tool
 		meta tools.ToolMetadata
 	}{
-		{&browsertools.Open{Browser: manager, Questions: qService}, tools.ToolMetadata{CanonicalName: "browser_open", Family: "web", CapabilityTags: []string{"web.browse", "browser", "open", "page"}, Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNetwork, PlanResearchSafe: true, Offered: manager.Offered}},
+		{&browsertools.Fetch{Browser: manager, Static: (&web.WebFetch{}).Fetch}, tools.ToolMetadata{CanonicalName: "web_fetch", Family: "web", CapabilityTags: []string{"web.fetch", "fetch", "http", "url", "download", "browser", "open", "page"}, Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNetwork, ParallelSafe: true, PlanResearchSafe: true, Offered: manager.WebAllowed}},
+		{&browsertools.Search{Browser: manager}, tools.ToolMetadata{CanonicalName: "web_search", Family: "web", CapabilityTags: []string{"web.search", "search", "query", "find", "links"}, Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNetwork, ParallelSafe: true, PlanResearchSafe: true, Offered: manager.WebAllowed}},
 		{&browsertools.Read{Browser: manager}, tools.ToolMetadata{CanonicalName: "browser_read", Family: "web", CapabilityTags: []string{"web.browse", "browser", "read", "page"}, Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNetwork, PlanResearchSafe: true, Offered: manager.Ready}},
 		{&browsertools.Act{Browser: manager}, tools.ToolMetadata{CanonicalName: "browser_act", Family: "web", CapabilityTags: []string{"web.browse", "browser", "click", "fill"}, Access: tools.ToolAccessWrite, SideEffect: tools.ToolSideEffectNetwork, RequiresApproval: true, Offered: manager.Ready}},
 	}

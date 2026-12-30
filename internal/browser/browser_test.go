@@ -154,7 +154,7 @@ func TestEverySystemGetsItsOwnDownload(t *testing.T) {
 func TestSetupUpgradeAndRemove(t *testing.T) {
 	source := published(t, "0.3.0")
 	manager := source.manager(t)
-	if manager.Ready() || !manager.Offered() {
+	if manager.Ready() || manager.Status().Choice != Undecided {
 		t.Fatal("a new user has no browser, but may be asked")
 	}
 	status, err := manager.Setup(context.Background())
@@ -186,8 +186,8 @@ func TestSetupUpgradeAndRemove(t *testing.T) {
 	if err := manager.Remove(); err != nil {
 		t.Fatal(err)
 	}
-	if manager.Offered() || manager.Status().Path != "" {
-		t.Fatal("the browser is still offered after it was removed")
+	if status := manager.Status(); status.Choice != Off || status.Path != "" {
+		t.Fatal("the browser is still there after it was removed")
 	}
 }
 
@@ -208,7 +208,7 @@ func TestABadDownloadChangesNothing(t *testing.T) {
 				t.Fatal("setup accepted it")
 			}
 			left, _ := os.ReadDir(manager.Dir)
-			if manager.Ready() || !manager.Offered() || len(left) != 0 {
+			if manager.Status().Choice != Undecided || len(left) != 0 {
 				t.Fatalf("a failed setup left ready=%t files=%v", manager.Ready(), left)
 			}
 		})

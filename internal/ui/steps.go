@@ -166,6 +166,9 @@ func (m Model) foldedStep(from, to int) string {
 		if entry.tool == "browser_read" {
 			family = toolPage // the page that is already open, not another one
 		}
+		if entry.tool == "web_search" {
+			family = toolSearch
+		}
 		counts[family]++
 		if entry.toolStatus == "failed" {
 			failed++

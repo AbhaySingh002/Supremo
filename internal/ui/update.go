@@ -56,6 +56,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.quitting {
 		return m, tea.Batch(cmd, tea.Quit)
 	}
+	cmd = tea.Batch(cmd, m.welcomeBrowser())
 	m.refresh()
 	if m.busy() {
 		cmd = tea.Batch(cmd, m.startSpinner())
@@ -140,16 +141,12 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 
 	case sessionsLoadedMsg, sessionDeletedMsg, sideAnswerMsg, kryptonResultMsg, workspaceDiffLoadedMsg, diffRenderedMsg, artifactLoadedMsg:
 		return m.updateDialogResult(msg)
-	case browserStatusMsg, browserProgressMsg, browserDoneMsg:
+	case browserUndecidedMsg, browserStatusMsg, browserProgressMsg, browserDoneMsg:
 		return m.updateBrowser(msg)
 	case plan.PlanDecisionCompletedMsg:
 		answers, _ := json.Marshal(answersFromMap(msg.Answers))
 		interactionID := m.pendingInteraction
 		cmds := []tea.Cmd{m.closeSurface(), respondInteractionCmd(m.ctx, m.client, api.RespondInteractionRequest{SessionID: m.session.ID, InteractionID: interactionID, Answers: answers})}
-		if strings.HasPrefix(msg.Answers[browserQuestion], "Yes") {
-			m.browserSetup = true
-			cmds = append(cmds, pollBrowserCmd(m.ctx, m.client))
-		}
 		return m, tea.Batch(cmds...)
 	case plan.PlanDecisionCancelledMsg:
 		focus := m.closeSurface()
@@ -630,6 +627,11 @@ func (m *Model) localCommand(input string) (bool, tea.Cmd) {
 	case input == "/browser":
 		m.resetComposer()
 		return true, m.openBrowser()
+	case fields[0] == "/browser" && len(fields) == 2 && browserCommands[fields[1]] != "":
+		m.resetComposer()
+		changed, cmd := m.runBrowser(browserCommands[fields[1]])
+		*m = changed
+		return true, cmd
 	case input == "/diff":
 		m.resetComposer()
 		return true, loadWorkspaceDiffCmd(m.ctx, m.client)

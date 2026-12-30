@@ -139,7 +139,7 @@ func NewWithRuntimeOverrides(overrides providers.RuntimeOverrides) (*App, error)
 	}
 
 	browserManager := browser.New(state.DataDir())
-	if err := registerBrowserTools(registry, browserManager, questionService); err != nil {
+	if err := registerWebTools(registry, browserManager); err != nil {
 		return nil, err
 	}
 

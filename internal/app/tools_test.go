@@ -4,12 +4,16 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/AbhaySingh002/supremo/internal/browser"
 	"github.com/AbhaySingh002/supremo/internal/tools"
 )
 
 func TestBuiltinToolsetIsMinimalAndPlanSafe(t *testing.T) {
 	registry := tools.NewRegistry()
 	if err := registerBuiltinTools(registry); err != nil {
+		t.Fatal(err)
+	}
+	if err := registerWebTools(registry, browser.New(t.TempDir())); err != nil {
 		t.Fatal(err)
 	}
 	if err := registerSubagentTools(registry, nil); err != nil {

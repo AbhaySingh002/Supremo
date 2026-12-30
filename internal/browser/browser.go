@@ -24,25 +24,26 @@ import (
 // DefaultRepository is where Obscura is published.
 const DefaultRepository = "https://github.com/h4ckf0r0day/obscura"
 
-// Choice is what the user decided about the browser.
+// Choice is the user's answer about the browser.
 type Choice string
 
 const (
 	Undecided Choice = ""
-	On        Choice = "on"
-	Off       Choice = "off"
+	On        Choice = "on"  // yes: pages open in Obscura
+	Off       Choice = "off" // no: pages are read without a browser
 )
 
 // Status describes the browser on this computer.
 type Status struct {
 	Choice  Choice
+	WebOff  bool   // no web access at all, with or without the browser
 	Path    string // empty when no copy was found
 	Version string // such as v0.3.0
 	Managed bool   // Supremo downloaded this copy, so it can upgrade and remove it
 }
 
 // Ready reports whether the agent may use the browser now.
-func (s Status) Ready() bool { return s.Choice == On && s.Path != "" }
+func (s Status) Ready() bool { return s.Choice == On && s.Path != "" && !s.WebOff }
 
 // Manager owns the browser's files and the user's choice about it.
 type Manager struct {
@@ -75,6 +76,7 @@ func New(dataDir string) *Manager {
 // settings is the small file that outlives a Supremo process.
 type settings struct {
 	Choice  Choice `json:"choice"`
+	WebOff  bool   `json:"web_off,omitempty"`
 	Version string `json:"version,omitempty"` // the downloaded copy in use
 }
 
@@ -122,7 +124,7 @@ func (m *Manager) binaryName() string {
 // by `supremo browser` is seen at once.
 func (m *Manager) Status() Status {
 	saved := m.load()
-	status := Status{Choice: saved.Choice}
+	status := Status{Choice: saved.Choice, WebOff: saved.WebOff}
 	if saved.Version != "" {
 		path := filepath.Join(m.Dir, saved.Version, m.binaryName())
 		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
@@ -140,16 +142,6 @@ func (m *Manager) Status() Status {
 
 // Ready reports whether the agent may use the browser now.
 func (m *Manager) Ready() bool { return m != nil && m.Status().Ready() }
-
-// Offered reports whether the agent may bring the browser up at all: it is
-// ready, or the user has not decided yet.
-func (m *Manager) Offered() bool {
-	if m == nil {
-		return false
-	}
-	choice := m.load().Choice
-	return choice == On || choice == Undecided && m.Supported() == nil
-}
 
 var versionNumber = regexp.MustCompile(`\d+\.\d+\.\d+`)
 
@@ -207,31 +199,45 @@ func childEnvironment() []string {
 	return kept
 }
 
-// UseInstalled lets the agent use the copy that is already here.
+// WebAllowed reports whether the agent may reach the web at all.
+func (m *Manager) WebAllowed() bool { return m == nil || !m.load().WebOff }
+
+// SetWeb turns all web access on or off. It keeps the answer about the browser,
+// so turning the web on again brings back the reader the user had.
+func (m *Manager) SetWeb(on bool) error {
+	if !on {
+		m.CloseAll()
+	}
+	saved := m.load()
+	saved.WebOff = !on
+	return m.save(saved)
+}
+
+// UseInstalled opens pages in the copy that is already here.
 func (m *Manager) UseInstalled() error {
 	if m.Status().Path == "" {
 		return errors.New("no browser is installed yet")
 	}
 	saved := m.load()
-	saved.Choice = On
+	saved.Choice, saved.WebOff = On, false
 	return m.save(saved)
 }
 
-// TurnOff stops offering the browser. A downloaded copy stays for later.
-func (m *Manager) TurnOff() error {
+// Decline reads pages without the browser. A downloaded copy stays for later.
+func (m *Manager) Decline() error {
 	m.CloseAll()
 	saved := m.load()
 	saved.Choice = Off
 	return m.save(saved)
 }
 
-// Remove deletes everything Supremo downloaded and turns the browser off. A
-// copy the user installed is never touched.
+// Remove deletes everything Supremo downloaded and goes back to reading pages
+// without a browser. A copy the user installed is never touched.
 func (m *Manager) Remove() error {
 	m.setup.Lock()
 	defer m.setup.Unlock()
 	m.CloseAll()
-	if err := m.save(settings{Choice: Off}); err != nil {
+	if err := m.save(settings{Choice: Off, WebOff: !m.WebAllowed()}); err != nil {
 		return err
 	}
 	return m.clean("")

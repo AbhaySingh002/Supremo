@@ -9,8 +9,12 @@ import (
 	"syscall"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/AbhaySingh002/supremo/internal/api"
 	"github.com/AbhaySingh002/supremo/internal/browser"
 	"github.com/AbhaySingh002/supremo/internal/state"
+	"github.com/AbhaySingh002/supremo/internal/ui/components"
 )
 
 // browserAction recognises `supremo browser [action]`. Anything else that
@@ -23,8 +27,10 @@ func browserAction(args []string) (string, bool) {
 		return "status", true
 	}
 	switch args[1] {
-	case "status", "install", "upgrade", "off", "remove":
+	case "status", "setup", "on", "off", "download", "upgrade", "remove":
 		return args[1], true
+	case "install": // v2.2.0's name
+		return "download", true
 	case "update":
 		return "upgrade", true
 	}
@@ -39,18 +45,19 @@ func runBrowser(action string) error {
 
 func manageBrowser(ctx context.Context, manager *browser.Manager, action string, out io.Writer, live bool) error {
 	switch action {
-	case "off":
-		if err := manager.TurnOff(); err != nil {
+	case "setup":
+		return askAboutBrowser(ctx, manager, indented{out})
+	case "on", "off":
+		if err := manager.SetWeb(action == "on"); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, "Supremo will not use a browser. Turn it on again with: supremo browser install")
-		return nil
+		return printWebAccess(manager.Status(), out)
 	case "remove":
 		if err := manager.Remove(); err != nil {
 			return err
 		}
 		fmt.Fprintln(out, "Removed the browser that Supremo downloaded.")
-		return nil
+		return printWebAccess(manager.Status(), out)
 	case "status":
 		return printBrowserStatus(ctx, manager, out)
 	}
@@ -64,7 +71,7 @@ func manageBrowser(ctx context.Context, manager *browser.Manager, action string,
 		defer close(stopped)
 		if live {
 			showBrowserProgress(manager, out, done)
-			fmt.Fprint(out, "\r\033[K")
+			fmt.Fprint(out, "\r\033[K") // also clears an indent
 		}
 	}()
 	status, err := manager.Setup(ctx)
@@ -104,17 +111,16 @@ func showBrowserProgress(manager *browser.Manager, out io.Writer, done <-chan st
 
 func printBrowserStatus(ctx context.Context, manager *browser.Manager, out io.Writer) error {
 	status := manager.Status()
-	owner := "installed by you"
-	if status.Managed {
-		owner = "installed by Supremo"
+	if err := printWebAccess(status, out); err != nil {
+		return err
 	}
 	switch {
-	case status.Ready():
-		fmt.Fprintf(out, "Browser: on, Obscura %s (%s)\n", status.Version, owner)
+	case status.Managed:
+		fmt.Fprintf(out, "Obscura: %s, installed by Supremo\n", status.Version)
 	case status.Path != "":
-		fmt.Fprintf(out, "Browser: off, but Obscura %s is on this computer (%s)\n", status.Version, owner)
+		fmt.Fprintf(out, "Obscura: %s, installed by you\n", status.Version)
 	default:
-		fmt.Fprintln(out, "Browser: not installed")
+		fmt.Fprintln(out, "Obscura: not installed")
 	}
 	fmt.Fprintf(out, "Path: %s\n", valueOrDash(status.Path))
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
@@ -125,12 +131,110 @@ func printBrowserStatus(ctx context.Context, manager *browser.Manager, out io.Wr
 		fmt.Fprintf(out, "Newest version: could not check (%v)\n", err)
 	case status.Upgradable(release.Version):
 		fmt.Fprintf(out, "Newest version: %s. Get it with: supremo browser upgrade\n", release.Version)
-	case !status.Ready():
-		fmt.Fprintf(out, "Newest version: %s. Add it with: supremo browser install\n", release.Version)
+	case status.Path == "":
+		fmt.Fprintf(out, "Newest version: %s. Get it with: supremo browser download\n", release.Version)
 	default:
 		fmt.Fprintf(out, "Newest version: %s\n", release.Version)
 	}
 	return nil
+}
+
+// printWebAccess says in one line how Supremo reaches the web now.
+func printWebAccess(status browser.Status, out io.Writer) error {
+	line := "Web access: on, with the normal reader"
+	switch {
+	case status.WebOff:
+		line = "Web access: off. Turn it on with: supremo browser on"
+	case status.Ready():
+		line = "Web access: on, with Obscura " + status.Version
+	case status.Choice == browser.Undecided && status.Path != "":
+		line += ". Supremo will ask whether to use the Obscura on this computer"
+	}
+	_, err := fmt.Fprintln(out, line)
+	return err
+}
+
+// askAboutBrowser asks the one-time question while Supremo is being installed.
+// It does nothing for someone who has answered before.
+func askAboutBrowser(ctx context.Context, manager *browser.Manager, out io.Writer) error {
+	status := manager.Status()
+	if status.Choice != browser.Undecided || status.Path == "" && manager.Supported() != nil {
+		return nil
+	}
+	size := int64(0)
+	if status.Path == "" {
+		lookup, cancel := context.WithTimeout(ctx, 6*time.Second)
+		if release, err := manager.Latest(lookup); err == nil {
+			size = release.Size
+		}
+		cancel()
+	}
+	choice := components.BrowserQuestion(status.Path != "", status.Version, size)
+	choice.NoMouse = true
+	final, err := tea.NewProgram(browserQuestion{choice: choice}, tea.WithContext(ctx)).Run()
+	if err != nil {
+		return err
+	}
+	switch final.(browserQuestion).picked {
+	case api.BrowserInstall:
+		err := manageBrowser(ctx, manager, "download", out, true)
+		if err != nil {
+			fmt.Fprintln(out, "Supremo works without it. Try again any time with /browser download")
+		}
+		return err
+	case api.BrowserUse:
+		if err := manager.UseInstalled(); err != nil {
+			return err
+		}
+		return printWebAccess(manager.Status(), out)
+	case api.BrowserOff:
+		if err := manager.Decline(); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "Supremo will use its normal web reader. To add Obscura later, type /browser download in Supremo")
+	}
+	return nil // closed without an answer: the first start asks again
+}
+
+// indented lines its text up with the installer's own messages.
+type indented struct{ out io.Writer }
+
+func (w indented) Write(text []byte) (int, error) {
+	if _, err := w.out.Write(append([]byte("  "), text...)); err != nil {
+		return 0, err
+	}
+	return len(text), nil
+}
+
+// browserQuestion is the question as a program of its own.
+type browserQuestion struct {
+	choice *components.Choice
+	picked string
+	width  int
+}
+
+func (q browserQuestion) Init() tea.Cmd { return nil }
+
+func (q browserQuestion) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		q.width = msg.Width
+	case tea.KeyPressMsg:
+		if name := msg.String(); name == "ctrl+c" || name == "esc" {
+			return q, tea.Quit
+		}
+		if q.picked = q.choice.Update(msg); q.picked != "" {
+			return q, tea.Quit
+		}
+	}
+	return q, nil
+}
+
+func (q browserQuestion) View() tea.View {
+	if q.picked != "" || q.width == 0 {
+		return tea.NewView("")
+	}
+	return tea.NewView("\n" + components.Hang("  ", q.choice.View(min(q.width, 84)-4)) + "\n")
 }
 
 func valueOrDash(value string) string {
