@@ -22,13 +22,13 @@
 #### macOS & Linux &nbsp; ![macOS](https://img.shields.io/badge/-macOS-black?style=flat-square&logo=apple&logoColor=white) ![Linux](https://img.shields.io/badge/-Linux-FCC624?style=flat-square&logo=linux&logoColor=black)
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/AbhaySingh002/Supremo/main/scripts/install.sh | sh
+curl -fsSL https://supremocode.vercel.app/install.sh | sh
 ```
 
 #### Windows &nbsp; ![Windows](https://img.shields.io/badge/-Windows-0078D6?style=flat-square&logo=windows&logoColor=white) ![PowerShell](https://img.shields.io/badge/-PowerShell-5391FE?style=flat-square&logo=powershell&logoColor=white)
 
 ```powershell
-irm https://raw.githubusercontent.com/AbhaySingh002/Supremo/main/scripts/install.ps1 | iex
+irm https://supremocode.vercel.app/install.ps1 | iex
 ```
 
 #### Update
