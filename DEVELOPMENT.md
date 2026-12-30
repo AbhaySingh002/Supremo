@@ -83,6 +83,13 @@ git push origin main --follow-tags
 
 Pushing the tag starts the GitHub release workflow. It builds the archives and publishes the release; it does not write a follow-up commit.
 
+[GoReleaser](https://goreleaser.com) does the build, configured in `.goreleaser.yaml`. To check a change to it without publishing anything:
+
+```sh
+goreleaser check
+goreleaser release --snapshot --clean   # writes the archives to dist/
+```
+
 Installers read the latest tag from the raw `VERSION` file in `main`, then download the matching release asset and `checksums.txt`. The release workflow publishes Linux and macOS archives for amd64 and arm64, plus Windows ZIPs for amd64 and arm64.
 
 After the first tagged release, smoke test installers:

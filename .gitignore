@@ -49,3 +49,6 @@ app.go
 PROJECT_EXPLANATION.md
 PROJECT_EXPLANATION.pdf
 /supremo
+
+# GoReleaser output
+/dist/

@@ -12,6 +12,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -19,30 +21,10 @@ jobs:
         env:
           VERSION: ${{ github.ref_name }}
         run: test "$(cat VERSION)" = "$VERSION" || { echo "VERSION must match the release tag before tagging." >&2; exit 1; }
-      - name: Build archives
+      - name: Build and publish
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          version: "~> v2"
+          args: release --clean
         env:
-          VERSION: ${{ github.ref_name }}
-        run: |
-          mkdir dist
-          for target in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64; do
-            os=${target%_*}
-            arch=${target#*_}
-            name="supremo_${VERSION}_${os}_${arch}"
-            GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "dist/supremo" ./cmd/supremo
-            (cd dist && tar -czf "${name}.tar.gz" supremo)
-          done
-          for arch in amd64 arm64; do
-            GOOS=windows GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o dist/supremo.exe ./cmd/supremo
-            zip -j "dist/supremo_${VERSION}_windows_${arch}.zip" dist/supremo.exe
-          done
-          rm dist/supremo dist/supremo.exe
-          (cd dist && sha256sum *.tar.gz *.zip > checksums.txt)
-      - name: Publish GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ github.ref_name }}
-        run: |
-          if gh release view "$VERSION" >/dev/null 2>&1; then
-            gh release delete "$VERSION" --yes || true
-          fi
-          gh release create "$VERSION" dist/* --generate-notes
+          GITHUB_TOKEN: ${{ github.token }}
