@@ -13,8 +13,9 @@ import (
 
 // feedLine is one rendered line and the entry it came from.
 type feedLine struct {
-	text  string
-	entry int
+	text   string
+	entry  int
+	header bool // the summary of a folded step
 }
 
 type feedPane struct {
@@ -60,11 +61,12 @@ func (m *Model) refreshFeed(height int) {
 		m.dirty = true
 	}
 	if m.dirty {
-		for ; f.next < len(m.entries); f.next++ {
+		for f.next < len(m.entries) {
+			_, to := m.step(f.next)
 			entry := &m.entries[f.next]
-			if entry.settled() {
-				f.lines = append(f.lines, m.entryLines(f.next)...)
-				entry.flushed = 0
+			if m.stepDone(f.next, to) {
+				f.lines = append(f.lines, m.stepLines(f.next, to)...)
+				entry.flushed, f.next = 0, to
 				continue
 			}
 			if entry.kind == entryAssistant {
@@ -77,8 +79,10 @@ func (m *Model) refreshFeed(height int) {
 		}
 		m.settled = max(m.settled, f.next)
 		f.live = nil
-		for index := f.next; index < len(m.entries); index++ {
-			f.live = append(f.live, m.entryLines(index)...)
+		for index := f.next; index < len(m.entries); {
+			_, to := m.step(index)
+			f.live = append(f.live, m.stepLines(index, to)...)
+			index = to
 		}
 		m.dirty = false
 	}
@@ -99,6 +103,13 @@ func (m *Model) rebuildFeed() {
 	if f.reading && f.top < f.len() {
 		start = min(start, f.line(f.top).entry)
 	}
+	if start < len(m.entries) {
+		start, _ = m.step(start)
+	} else if start > 0 {
+		if from, to := m.step(start - 1); !m.stepDone(from, to) {
+			start = from
+		}
+	}
 	for i := start; i < len(m.entries); i++ {
 		m.entries[i].flushed = 0
 	}
@@ -109,9 +120,14 @@ func (m *Model) rebuildFeed() {
 func (m *Model) renderOlder(count int) {
 	f := &m.feed
 	from := max(0, f.first-count)
+	if from < f.first {
+		from, _ = m.step(from)
+	}
 	var older []feedLine
-	for index := from; index < f.first; index++ {
-		older = append(older, m.entryLines(index)...)
+	for index := from; index < f.first; {
+		_, to := m.step(index)
+		older = append(older, m.stepLines(index, to)...)
+		index = to
 	}
 	f.lines, f.first = append(older, f.lines...), from
 	f.top += len(older)
@@ -156,7 +172,11 @@ func (m Model) entryLines(index int) []feedLine {
 	if entry.kind == entryAssistant && entry.flushed > 0 {
 		return m.answerLines(index, entry.content[min(entry.flushed, len(entry.content)):])
 	}
-	return m.spaced(index, index > 0, m.renderEntry(entry, m.feed.expanded || entry.expanded))
+	block := m.renderEntry(entry, m.feed.expanded || entry.expanded)
+	if m.midway(index) {
+		block = renderLines(m.styles.Muted, ansi.Strip(block))
+	}
+	return m.spaced(index, index > 0, block)
 }
 
 func (m Model) answerLines(index int, content string) []feedLine {
@@ -164,14 +184,13 @@ func (m Model) answerLines(index int, content string) []feedLine {
 	return m.spaced(index, index > 0 || !first, m.renderAnswer(content, first))
 }
 
-// spaced is the transcript's one spacing rule: progress rows of a turn stack,
-// and a blank line separates everything else.
+// spaced puts a rendered entry into lines, below a gap if one belongs there.
 func (m Model) spaced(index int, gap bool, block string) []feedLine {
 	if block == "" {
 		return nil
 	}
-	if gap && index > 0 && !m.feed.expanded && activityRow(m.entries[index-1]) && activityRow(m.entries[index]) {
-		gap = false
+	if gap && !m.feed.expanded && (m.entries[index].kind != entryAssistant || m.entries[index].flushed == 0) {
+		gap = m.gapBefore(index)
 	}
 	texts := strings.Split(block, "\n")
 	lines := make([]feedLine, 0, len(texts)+1)
@@ -182,27 +201,6 @@ func (m Model) spaced(index int, gap bool, block string) []feedLine {
 		lines = append(lines, feedLine{text: text, entry: index})
 	}
 	return lines
-}
-
-// toggleEntry opens or closes the details of one entry in place.
-func (m *Model) toggleEntry(index int) {
-	f := &m.feed
-	m.entries[index].expanded = !m.entries[index].expanded
-	f.top, f.reading = f.start(m.screen().feedRows), true
-	from := 0
-	for from < len(f.lines) && f.lines[from].entry != index {
-		from++
-	}
-	to := from
-	for to < len(f.lines) && f.lines[to].entry == index {
-		to++
-	}
-	if from == to {
-		m.dirty = true // still changing, so it is rendered again anyway
-		return
-	}
-	lines := append([]feedLine(nil), f.lines[:from]...)
-	f.lines = append(append(lines, m.entryLines(index)...), f.lines[to:]...)
 }
 
 // feedView draws the visible part of the pane as exactly height lines.
@@ -220,6 +218,17 @@ func (m Model) feedView(height int) []string {
 		rows = append(rows, "")
 	}
 	return rows
+}
+
+// redrawLast takes back the newest rendered entry, so the next refresh draws
+// it again in full.
+func (m *Model) redrawLast(index int) {
+	f := &m.feed
+	for len(f.lines) > 0 && f.lines[len(f.lines)-1].entry == index {
+		f.lines = f.lines[:len(f.lines)-1]
+	}
+	m.entries[index].flushed = 0
+	f.next = min(f.next, index)
 }
 
 // replaceTranscript shows another conversation.

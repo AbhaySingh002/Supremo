@@ -173,7 +173,7 @@ func setPlanModeCmd(ctx context.Context, client api.Client, session api.Session,
 
 func backendIntent(kind commands.Kind) bool {
 	switch kind {
-	case commands.Help, commands.Copy, commands.Exit, commands.Krypton, commands.Diff, commands.SideQuestion, commands.Approve, commands.Deny, commands.Trust:
+	case commands.Help, commands.Copy, commands.Exit, commands.Krypton, commands.Diff, commands.SideQuestion, commands.Approve, commands.Deny, commands.Trust, commands.Browser:
 		return false
 	default:
 		return true

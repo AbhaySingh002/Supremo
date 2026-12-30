@@ -170,7 +170,7 @@ func (t *WebFetch) Execute(ctx context.Context, input any) (*tools.ToolResult, e
 		return tools.BuildToolResult(false, fmt.Sprintf("Failed to extract readable content: %v", err), nil), nil
 	}
 	if article.Node == nil {
-		return tools.BuildToolResult(false, "No readable content found", nil), nil
+		return tools.BuildToolResult(false, noReadableContent, nil), nil
 	}
 	markdown, err := htmltomarkdown.ConvertNode(article.Node)
 	if err != nil {
@@ -178,7 +178,7 @@ func (t *WebFetch) Execute(ctx context.Context, input any) (*tools.ToolResult, e
 	}
 	content := strings.TrimSpace(string(markdown))
 	if content == "" {
-		return tools.BuildToolResult(false, "No readable content found", nil), nil
+		return tools.BuildToolResult(false, noReadableContent, nil), nil
 	}
 
 	data, err := tools.SerializeOutput(WebFetchOutput{
@@ -210,6 +210,18 @@ func checkWebFetchRedirect(request *http.Request, via []*http.Request) error {
 		return fmt.Errorf("unsafe redirect target: %w", err)
 	}
 	return nil
+}
+
+const noReadableContent = "No readable content found. The page may build itself with JavaScript; open it with a browser tool if one is listed."
+
+// ParsePublicURL accepts a full HTTP(S) URL that does not name a private
+// address.
+func ParsePublicURL(raw string) (*url.URL, error) {
+	target, err := url.ParseRequestURI(strings.TrimSpace(raw))
+	if err != nil {
+		return nil, errors.New("a full HTTP(S) URL is required, such as https://example.com/page")
+	}
+	return target, validateWebFetchURL(target)
 }
 
 func validateWebFetchURL(target *url.URL) error {

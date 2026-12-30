@@ -68,6 +68,7 @@ const (
 	surfaceApproval
 	surfaceDiff
 	surfaceHelp
+	surfaceBrowser
 )
 
 // Options contains frontend-host behavior that cannot travel over the backend
@@ -83,7 +84,7 @@ type Options struct {
 }
 
 const (
-	composerPlaceholder = "Message Supremo…"
+	composerPlaceholder = `Ask anything, or try "explain this project"`
 	planPlaceholder     = "Describe what you want to plan"
 )
 
@@ -122,6 +123,7 @@ type surfaceState struct {
 	credential         *credentialSetup
 	approval           *approval.ApprovalModel
 	planQuestion       *plan.PlanQuestionModel
+	browser            *browserDialog
 	pendingInteraction string
 	overlayInput       textinput.Model
 	overlayError       string
@@ -171,6 +173,7 @@ type Model struct {
 	retryAttempt int
 	agents       []api.Agent
 	todos        []api.TodoItem
+	browserSetup bool // the run is waiting for the browser to be set up
 	nextTaskID   int
 
 	quitting     bool
@@ -182,6 +185,7 @@ type Model struct {
 	width, height   int
 	spinner         spinner.Model
 	spinnerTicking  bool
+	brain           brainView
 	terminalFocused bool
 	keys            KeyMap
 	help            help.Model
@@ -237,6 +241,7 @@ func New(client api.Client, workspace, sessionID string, options Options) Model 
 		width:           80,
 		height:          24,
 		spinner:         spinner.New(),
+		brain:           brainView{still: animationsOff(), since: time.Now()},
 		keys:            keys,
 		help:            help.New(),
 		terminalFocused: true,
@@ -263,11 +268,7 @@ func (m *Model) restyle() {
 	input.Cursor.Blink, input.Cursor.Color = true, nil
 	m.input.SetStyles(input)
 	components.StyleTextInput(&m.overlayInput)
-	frames := spinner.Jump
-	if st.Ascii {
-		frames = spinner.Line
-	}
-	m.spinner.Spinner = frames
+	m.spinner.Spinner = pulse(st.Ascii, m.brain.still)
 	m.help.Styles.ShortKey, m.help.Styles.FullKey = st.Text, st.Text
 	m.help.Styles.ShortDesc, m.help.Styles.FullDesc = st.Muted, st.Muted
 	m.help.Styles.ShortSeparator, m.help.Styles.FullSeparator = st.Muted, st.Muted
@@ -301,6 +302,7 @@ func (m *Model) beginTask(kind taskKind, runID string) *activeTask {
 func (m *Model) endTask() {
 	if m.active != nil {
 		m.active.cancel()
+		m.dirty = true // the last step can be folded now
 	}
 	m.active, m.foreignRun, m.cancelling = nil, false, false
 	m.activityText, m.retryAttempt = "", 0
@@ -314,9 +316,31 @@ func (m *Model) startSpinner() tea.Cmd {
 	return m.spinner.Tick
 }
 
+// pulse is the text-sized working icon. Its ticks are the one clock behind
+// every animation.
+func pulse(ascii, still bool) spinner.Spinner {
+	frames := []string{"·", "•", "●", "•"}
+	switch {
+	case still && ascii:
+		return spinner.Spinner{Frames: []string{"*"}, FPS: time.Second}
+	case still:
+		return spinner.Spinner{Frames: []string{"●"}, FPS: time.Second}
+	case ascii:
+		return spinner.Line
+	}
+	const ticksPerFrame = 3
+	slow := make([]string, 0, len(frames)*ticksPerFrame)
+	for _, frame := range frames {
+		for range ticksPerFrame {
+			slow = append(slow, frame)
+		}
+	}
+	return spinner.Spinner{Frames: slow, FPS: time.Second / 15}
+}
+
 // busy reports whether anything on screen is animated.
 func (m Model) busy() bool {
-	return m.active != nil || m.sideLoading || m.catalogBusy || m.credential != nil && m.credential.loading
+	return m.brainMoving() || m.browser != nil && m.browser.action != "" || m.active != nil || m.sideLoading || m.catalogBusy || m.credential != nil && m.credential.loading
 }
 
 // openSurface gives a dialog the input focus.
@@ -334,7 +358,7 @@ func (m *Model) closeSurface() tea.Cmd {
 	if m.credential != nil {
 		m.credential.clear()
 	}
-	m.surface, m.selector, m.credential, m.approval, m.planQuestion = surfaceNone, nil, nil, nil, nil
+	m.surface, m.selector, m.credential, m.approval, m.planQuestion, m.browser = surfaceNone, nil, nil, nil, nil, nil
 	m.catalogBusy, m.sideLoading, m.overlayError = false, false, ""
 	m.overlayInput.Reset()
 	m.overlayInput.Blur()
@@ -355,7 +379,7 @@ func (m *Model) layout() {
 	m.overlayInput.SetWidth(max(8, m.cardWidth()-6))
 	m.help.SetWidth(m.textWidth())
 	m.diffViewport.SetWidth(m.textWidth())
-	m.diffViewport.SetHeight(max(1, m.height-3))
+	m.diffViewport.SetHeight(max(1, m.height-len(m.topRows())-3))
 	if m.selector != nil {
 		m.selector.SetSize(m.cardWidth()-m.styles.Overlay.GetHorizontalFrameSize(), m.cardHeight()-m.styles.Overlay.GetVerticalFrameSize())
 	}
@@ -363,7 +387,7 @@ func (m *Model) layout() {
 
 // cardWidth and cardHeight bound dialogs to a readable size.
 func (m Model) cardWidth() int  { return max(12, min(92, m.textWidth())) }
-func (m Model) cardHeight() int { return max(3, min(24, m.height-max(2, m.height/4))) }
+func (m Model) cardHeight() int { return max(3, min(24, m.height-len(m.topRows())-max(2, m.height/6))) }
 
 func (m Model) maxComposerRows() int { return min(10, max(1, m.height/4)) }
 

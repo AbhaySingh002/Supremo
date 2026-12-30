@@ -314,7 +314,7 @@ func FormatArguments(tool, arguments string) string {
 			return strings.Join(lines, "\n")
 		}
 	}
-	order := []string{"path", "directory", "old_path", "new_path", "pattern", "query", "symbol", "url", "label", "scope"}
+	order := []string{"path", "directory", "old_path", "new_path", "pattern", "query", "symbol", "url", "action", "name", "value", "site", "label", "scope"}
 	seen := make(map[string]bool, len(order))
 	lines := make([]string, 0, len(values))
 	appendValue := func(key string, value any) {
@@ -365,6 +365,8 @@ func FormatPrompt(tool, arguments string) string {
 		return "Rename file on disk?"
 	case "execute_command":
 		return "Run shell command?"
+	case "browser_act":
+		return "Do this on the web page?"
 	default:
 		return "Execute tool: " + tool + "?"
 	}

@@ -69,7 +69,6 @@ func supremoMarkdownStyle() ansi.StyleConfig {
 	h5Color := tone("#A8532B", "#F0A986")
 	h6Color := tone("#5B6270", "#94A3B8")
 	codeColor := tone("#A34E12", "#E29A61")
-	codeBg := tone("#ECEEF2", "#171C24")
 	hrColor, tableBorder := tone("#B4BAC4", "#334155"), tone("#B4BAC4", "#334155")
 	bulletColor, linkCol, quoteBarColor := h2Color, h2Color, h1Color
 
@@ -133,9 +132,8 @@ func supremoMarkdownStyle() ansi.StyleConfig {
 
 	// Inline code: warm orange text with visible surface pill and padding
 	style.Code.Color = &codeColor
-	style.Code.BackgroundColor = &codeBg
-	style.Code.Prefix = " "
-	style.Code.Suffix = " "
+	style.Code.BackgroundColor = nil
+	style.Code.Prefix, style.Code.Suffix = "", ""
 
 	// Code blocks with syntax highlighting
 	style.CodeBlock.Margin = &margin

@@ -114,6 +114,9 @@ func (u *uiTest) view() string { return ansi.Strip(u.m.View().Content) }
 
 func (u *uiTest) rows() []string { return strings.Split(u.view(), "\n") }
 
+// chatTop is the screen row where the conversation starts.
+func (u *uiTest) chatTop() int { return len(u.m.screen().top) }
+
 func (u *uiTest) want(where, got string, parts ...string) {
 	u.Helper()
 	for _, part := range parts {

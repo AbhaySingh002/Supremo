@@ -52,7 +52,7 @@ func newRelease(t *testing.T, version, asset string, archive []byte) *fakeReleas
 	sum := sha256.Sum256(archive)
 	return &fakeRelease{latest: version, assets: map[string][]byte{
 		asset:           archive,
-		"checksums.txt": []byte(fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), asset)),
+		"checksums.txt": fmt.Appendf(nil, "%s  %s\n", hex.EncodeToString(sum[:]), asset),
 	}}
 }
 
@@ -255,8 +255,8 @@ func TestNewerComparesNumerically(t *testing.T) {
 		{"v3.0.0", "v2.9.9", true},
 		{"dev", "v2.1.8", false},
 	} {
-		if got := newer(tc.a, tc.b); got != tc.want {
-			t.Errorf("newer(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+		if got := Newer(tc.a, tc.b); got != tc.want {
+			t.Errorf("Newer(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
 		}
 	}
 }

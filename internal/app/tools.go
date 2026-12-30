@@ -4,9 +4,11 @@ import (
 	"fmt"
 
 	"github.com/AbhaySingh002/supremo/internal/agent"
+	"github.com/AbhaySingh002/supremo/internal/browser"
 	"github.com/AbhaySingh002/supremo/internal/capabilities/plan"
 	"github.com/AbhaySingh002/supremo/internal/interaction/questions"
 	"github.com/AbhaySingh002/supremo/internal/tools"
+	browsertools "github.com/AbhaySingh002/supremo/internal/tools/browser"
 	"github.com/AbhaySingh002/supremo/internal/tools/filesystem"
 	"github.com/AbhaySingh002/supremo/internal/tools/interaction"
 	subagenttools "github.com/AbhaySingh002/supremo/internal/tools/subagent"
@@ -49,6 +51,25 @@ func registerSubagentTools(registry *tools.Registry, manager *agent.SubagentMana
 		{&subagenttools.Send{Manager: manager}, tools.ToolMetadata{CanonicalName: "send_message", Family: "delegation", CapabilityTags: []string{"agent.message", "subagent"}, Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNetwork}},
 		{&subagenttools.Wait{Manager: manager}, tools.ToolMetadata{CanonicalName: "wait_agent", Family: "delegation", CapabilityTags: []string{"agent.wait", "subagent"}, Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNone}},
 		{&subagenttools.Interrupt{Manager: manager}, tools.ToolMetadata{CanonicalName: "interrupt_agent", Family: "delegation", CapabilityTags: []string{"agent.interrupt", "subagent"}, Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectProcess}},
+	}
+	for _, entry := range entries {
+		if err := registry.Register(entry.tool, entry.meta); err != nil {
+			return fmt.Errorf("failed to register tool %s: %w", entry.tool.Name(), err)
+		}
+	}
+	return nil
+}
+
+// registerBrowserTools adds the optional browser. The model hears about it only
+// while the user has not turned it down.
+func registerBrowserTools(registry *tools.Registry, manager *browser.Manager, qService *questions.Service) error {
+	entries := []struct {
+		tool tools.Tool
+		meta tools.ToolMetadata
+	}{
+		{&browsertools.Open{Browser: manager, Questions: qService}, tools.ToolMetadata{CanonicalName: "browser_open", Family: "web", CapabilityTags: []string{"web.browse", "browser", "open", "page"}, Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNetwork, PlanResearchSafe: true, Offered: manager.Offered}},
+		{&browsertools.Read{Browser: manager}, tools.ToolMetadata{CanonicalName: "browser_read", Family: "web", CapabilityTags: []string{"web.browse", "browser", "read", "page"}, Access: tools.ToolAccessRead, SideEffect: tools.ToolSideEffectNetwork, PlanResearchSafe: true, Offered: manager.Ready}},
+		{&browsertools.Act{Browser: manager}, tools.ToolMetadata{CanonicalName: "browser_act", Family: "web", CapabilityTags: []string{"web.browse", "browser", "click", "fill"}, Access: tools.ToolAccessWrite, SideEffect: tools.ToolSideEffectNetwork, RequiresApproval: true, Offered: manager.Ready}},
 	}
 	for _, entry := range entries {
 		if err := registry.Register(entry.tool, entry.meta); err != nil {

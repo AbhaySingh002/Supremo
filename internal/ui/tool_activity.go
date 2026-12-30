@@ -1,8 +1,10 @@
 package ui
 
 import (
+	"charm.land/lipgloss/v2"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,6 +28,7 @@ const (
 	toolRename
 	toolGit
 	toolWeb
+	toolPage
 	toolAgent
 )
 
@@ -49,8 +52,10 @@ func toolFamilyFor(tool string) toolFamily {
 		return toolRename
 	case "git_status", "git_diff", "git_log":
 		return toolGit
-	case "web_fetch", "web_search":
+	case "web_fetch", "web_search", "browser_open", "browser_read":
 		return toolWeb
+	case "browser_act":
+		return toolPage
 	case "subagent", "list_agents", "send_message", "wait_agent", "interrupt_agent":
 		return toolAgent
 	default:
@@ -61,6 +66,24 @@ func toolFamilyFor(tool string) toolFamily {
 var toolVerbs = map[toolFamily]string{
 	toolCommand: "Run", toolRead: "Read", toolWrite: "Edit", toolSearch: "Search", toolList: "List",
 	toolCreate: "Create", toolDelete: "Delete", toolRename: "Rename", toolGit: "Git", toolWeb: "Fetch", toolAgent: "Agent",
+}
+
+// verbFor names what a call does.
+func verbFor(tool string, args toolArgs) string {
+	switch tool {
+	case "browser_open":
+		return "Open"
+	case "browser_read":
+		return "Read"
+	case "browser_act":
+		if action := args.first("action"); action != "" {
+			return strings.ToUpper(action[:1]) + action[1:]
+		}
+	}
+	if verb := toolVerbs[toolFamilyFor(tool)]; verb != "" {
+		return verb
+	}
+	return "Tool"
 }
 
 // toolArgs is a tool call's decoded argument object.
@@ -109,6 +132,9 @@ func (a toolArgs) command() string {
 	if command == "" || len(args) == 0 {
 		return command
 	}
+	if len(args) == 2 && args[0] == "-c" && (command == "sh" || command == "bash" || command == "zsh") {
+		return args[1]
+	}
 	return hostexec.QuoteArgs(command, args)
 }
 
@@ -147,7 +173,25 @@ func (m Model) toolTarget(tool string, args toolArgs) string {
 			return target
 		}
 	case toolWeb:
+		if tool == "browser_read" {
+			return "the open page"
+		}
 		return args.first("url", "query")
+	case toolPage:
+		var parts []string
+		if value := args.first("value"); value != "" {
+			parts = append(parts, value)
+		}
+		if name := args.first("name"); name != "" {
+			if len(parts) > 0 {
+				parts = append(parts, "into")
+			}
+			parts = append(parts, strconv.Quote(name))
+		}
+		if site := args.first("site"); site != "" {
+			parts = append(parts, "on", site)
+		}
+		return strings.Join(parts, " ")
 	case toolAgent:
 		if label := args.first("label", "agent_id", "id"); label != "" {
 			return strings.ReplaceAll(tool, "_", " ") + " " + label
@@ -158,17 +202,19 @@ func (m Model) toolTarget(tool string, args toolArgs) string {
 	return strings.ReplaceAll(tool, "_", " ")
 }
 
-// toolMarker is the state glyph in front of a tool row.
+// toolMarker is the state glyph in front of a tool row. It keeps its colour,
+// softened, while the text beside it is quiet: the eye can run down the marks
+// without being drawn away from the answer.
 func (m Model) toolMarker(status string) string {
 	switch status {
 	case "running":
 		return m.styles.Accent.Render(m.spinner.View())
 	case "completed":
-		return m.styles.Success.Render(m.styles.Glyph("✓", "+"))
+		return m.styles.QuietAdded.Render(m.styles.Glyph("✓", "+"))
 	case "canceled", "timed out":
 		return m.styles.Warning.Render(m.styles.Glyph("×", "x"))
 	default:
-		return m.styles.Error.Render(m.styles.Glyph("✗", "X"))
+		return m.styles.QuietRemoved.Render(m.styles.Glyph("✗", "X"))
 	}
 }
 
@@ -180,15 +226,49 @@ const (
 	shellPreviewLines = 30
 )
 
+// shade is how loud a row is. The conversation has one order of importance:
+// answers and the user's own words in full colour, then actions, then looking
+// around, then thoughts and raw output.
+type shade struct{ head, text, note, output lipgloss.Style }
+
+func (m Model) toolShade(tool string) shade {
+	st := m.styles
+	switch {
+	case tool == "local_shell": // typed by the user
+		return shade{head: st.Title, text: st.Text, note: st.Muted, output: st.Muted}
+	case exploring(tool):
+		return shade{head: st.Dim, text: st.Dim, note: st.Faint, output: st.Faint}
+	}
+	return shade{head: st.Muted, text: st.Muted, note: st.Dim, output: st.Faint}
+}
+
+// exploring reports whether a tool only looks at things.
+func exploring(tool string) bool {
+	switch toolFamilyFor(tool) {
+	case toolRead, toolSearch, toolList, toolGit, toolWeb:
+		return true
+	}
+	return false
+}
+
+// renderLines styles each line on its own, so a line keeps its colour when the
+// one before it has scrolled away.
+func renderLines(style lipgloss.Style, text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if line != "" {
+			lines[i] = style.Render(line)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 // renderTool draws one tool call: marker, verb, target, outcome, and a short
 // preview. expanded adds the full invocation and output.
 func (m Model) renderTool(entry transcriptEntry, expanded bool) string {
 	args := parseToolArgs(entry.arguments)
 	family := toolFamilyFor(entry.tool)
-	verb := toolVerbs[family]
-	if verb == "" {
-		verb = "Tool"
-	}
+	verb := verbFor(entry.tool, args)
 	output, exitCode := entry.details, ""
 	if family == toolCommand {
 		output, exitCode = splitExitStatus(output)
@@ -212,32 +292,37 @@ func (m Model) renderTool(entry transcriptEntry, expanded bool) string {
 	}
 	note := ""
 	if len(notes) > 0 {
-		note = m.styles.Muted.Render(" · " + strings.Join(notes, " · "))
+		note = " · " + strings.Join(notes, " · ")
 	}
-	head := m.toolMarker(entry.toolStatus) + " " + m.styles.Title.Render(verb) + " "
+	tone := m.toolShade(entry.tool)
+	marker := m.toolMarker(entry.toolStatus)
+	head := marker + " " + tone.head.Render(verb) + " "
 	width := m.textWidth()
 	target := strings.Join(strings.Fields(m.toolTarget(entry.tool, args)), " ")
+	if family == toolCommand && !expanded {
+		target = tidyCommand(args.command())
+	}
 	if expanded {
 		if family == toolOther || family == toolAgent {
 			target = m.toolInvocation(entry.tool, args)
 		}
-		head = components.Hang(head, components.Wrap(target+note, max(1, width-2)))
+		head = components.Hang(head, renderLines(tone.text, components.Wrap(target+note, max(1, width-components.Width(head)))))
 	} else {
 		room := max(8, width-components.Width(head)-components.Width(note))
-		head += components.Truncate(target, room) + note
+		head += tone.text.Render(components.Truncate(target, room)) + tone.note.Render(note)
 	}
 	body := m.toolPreview(entry, family, output, expanded)
 	if body == "" {
 		return head
 	}
-	return head + "\n" + components.Hang("  "+m.styles.Muted.Render(m.styles.Glyph("⎿", "|"))+" ", body)
+	return head + "\n" + components.Hang("  "+tone.output.Render(m.styles.Glyph("⎿", "|"))+" ", body)
 }
 
 func (m Model) toolPreview(entry transcriptEntry, family toolFamily, output string, expanded bool) string {
 	output = strings.TrimRight(output, "\n ")
 	if strings.TrimSpace(output) == "" {
 		if entry.tool == "local_shell" && entry.toolStatus == "completed" {
-			return m.styles.Dim.Render("(no output)")
+			return m.styles.Faint.Render("(no output)")
 		}
 		return ""
 	}
@@ -248,7 +333,7 @@ func (m Model) toolPreview(entry transcriptEntry, family toolFamily, output stri
 		limit = -1
 	case entry.tool == "local_shell":
 		limit, keepTail = shellPreviewLines, true
-	case family == toolCommand:
+	case family == toolCommand && failed:
 		limit, keepTail = previewLines, true
 	case failed:
 		limit = previewLines
@@ -270,20 +355,24 @@ func (m Model) toolPreview(entry transcriptEntry, family toolFamily, output stri
 			lines = lines[:limit]
 		}
 	}
+	base := m.toolShade(entry.tool).output
+	if failed {
+		base = m.styles.Muted // the reason matters more than the rest
+	}
 	for i, line := range lines {
-		style := m.styles.Dim
+		style := base
 		switch {
 		case family == toolWrite && strings.HasPrefix(line, "+"):
-			style = m.styles.Added
+			style = m.styles.QuietAdded
 		case family == toolWrite && strings.HasPrefix(line, "-"):
-			style = m.styles.Removed
+			style = m.styles.QuietRemoved
 		}
 		if line != "" {
 			lines[i] = style.Render(line)
 		}
 	}
 	if hidden > 0 {
-		more := m.styles.Muted.Render(fmt.Sprintf("%s %d more lines · click or ctrl+o", m.styles.Glyph("…", "..."), hidden))
+		more := m.styles.Faint.Render(fmt.Sprintf("%s %s · click or ctrl+o", m.styles.Glyph("…", "..."), countOf(hidden, "more line")))
 		if keepTail {
 			lines = append([]string{more}, lines...)
 		} else {
@@ -348,8 +437,16 @@ func newToolEntry(tool, callID, arguments string) transcriptEntry {
 func finishTool(entry *transcriptEntry, status, output string) {
 	entry.toolStatus = status
 	entry.details = toolResultDetails(entry.tool, output)
+	if toolFamilyFor(entry.tool) == toolCommand && status == "completed" {
+		// The tool worked, but the command it ran did not.
+		if _, code := splitExitStatus(entry.details); code != "" && code != "0" {
+			entry.toolStatus = "failed"
+		}
+	}
 	entry.summary = toolSummary(toolFamilyFor(entry.tool), entry.arguments, output)
 }
+
+var oneOfMany = regexp.MustCompile(`\b1 (?:matches|files)\b`)
 
 // toolSummary is the short outcome shown after a tool's target. Tools report
 // it on the first lines of their text output; writes are counted here.
@@ -365,8 +462,19 @@ func toolSummary(family toolFamily, arguments, output string) string {
 		if summary, ok := strings.CutPrefix(second, "lines "); ok {
 			return "lines " + summary
 		}
+	case toolWeb:
+		if strings.HasPrefix(first, "Not opened:") {
+			return "not opened"
+		}
 	case toolSearch:
 		if first != "" && !strings.ContainsAny(first[:1], "{[") && !strings.HasPrefix(first, "Error:") {
+			// The rest of the line is advice to the model.
+			first, _, _ = strings.Cut(first, ";")
+			first, _, _ = strings.Cut(first, " (complete")
+			first, _, _ = strings.Cut(first, " match ")
+			first = oneOfMany.ReplaceAllStringFunc(first, func(count string) string {
+				return map[string]string{"1 matches": "1 match", "1 files": "1 file"}[count]
+			})
 			return components.Truncate(first, 60)
 		}
 	}

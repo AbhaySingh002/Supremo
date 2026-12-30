@@ -45,7 +45,7 @@ func (*Grep) Description() string {
 	return "Search file contents in the workspace with a regular expression (Go RE2 syntax) and get matching lines as path:line:text. " +
 		"Use it instead of shell grep or rg: it is read-only, needs no approval, runs in parallel, and respects .gitignore. " +
 		"Narrow with path (a directory or file) and glob (for example *.go or internal/**/*_test.go); use output_mode files_with_matches to list files, or count for totals. " +
-		"Results are paginated: when the result says more matches exist, call again with the given offset."
+		"The first line always gives the complete totals. A long result is shortened: narrow pattern, path, or glob to see what you need."
 }
 
 func (*Grep) Schema() any {
@@ -59,7 +59,7 @@ func (*Grep) Schema() any {
 			"output_mode":      map[string]any{"type": "string", "enum": []string{"content", "files_with_matches", "count"}, "description": "content (default): matching lines; files_with_matches: file paths only; count: matches per file."},
 			"context":          map[string]any{"type": "integer", "description": "Lines of context before and after each match in content mode (0-5)."},
 			"limit":            map[string]any{"type": "integer", "description": "Maximum results to return (default 100, max 500)."},
-			"offset":           map[string]any{"type": "integer", "description": "Skip this many results, to page through large result sets."},
+			"offset":           map[string]any{"type": "integer", "description": "Skip this many results. Only for reading every result in turn, which is rarely needed."},
 		},
 		"required": []string{"pattern"},
 	}
@@ -149,7 +149,7 @@ func (*Grep) Execute(ctx context.Context, input any) (*tools.ToolResult, error) 
 	}
 	data := map[string]any{"results": strings.Join(page, "\n")}
 	if next > 0 {
-		summary += fmt.Sprintf("; showing %d-%d of %d results, call again with offset=%d for more", in.Offset+1, in.Offset+len(page), len(results), next)
+		summary += fmt.Sprintf(" (complete totals); listing results %d-%d of %d, narrow pattern, path, or glob to see specific ones", in.Offset+1, in.Offset+len(page), len(results))
 	}
 	if capped {
 		summary += fmt.Sprintf("; only the first %d files were searched, narrow path or glob", searchMaxFiles)
@@ -217,17 +217,19 @@ type Glob struct{}
 func (*Glob) Description() string {
 	return "Find files in the workspace by path pattern, newest first, for example **/*.go, internal/**/model*.go, or *.md. " +
 		"Use it instead of find or ls when you know part of a file name; it is read-only, needs no approval, runs in parallel, and respects .gitignore. " +
-		"A pattern without / matches file names at any depth; ** matches any number of directories. Results are paginated with offset."
+		"A pattern without / matches file names at any depth; ** matches any number of directories. " +
+		"The first line always gives the complete number of matches, so one call answers how many; set output_mode to count for the total per folder and file type without the names."
 }
 
 func (*Glob) Schema() any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"pattern": map[string]any{"type": "string", "description": "Glob pattern relative to path, e.g. **/*_test.go or cmd/*/main.go"},
-			"path":    map[string]any{"type": "string", "description": "Directory to search, workspace-relative. Defaults to the workspace root."},
-			"limit":   map[string]any{"type": "integer", "description": "Maximum files to return (default 100, max 500)."},
-			"offset":  map[string]any{"type": "integer", "description": "Skip this many files, to page through large result sets."},
+			"pattern":     map[string]any{"type": "string", "description": "Glob pattern relative to path, e.g. **/*_test.go or cmd/*/main.go"},
+			"path":        map[string]any{"type": "string", "description": "Directory to search, workspace-relative. Defaults to the workspace root."},
+			"output_mode": map[string]any{"type": "string", "enum": []string{"files", "count"}, "description": "files (default): paths, newest first; count: totals per folder and file type only."},
+			"limit":       map[string]any{"type": "integer", "description": "Maximum files to return (default 100, max 500)."},
+			"offset":      map[string]any{"type": "integer", "description": "Skip this many files. Only for listing every name in turn, which is rarely needed."},
 		},
 		"required": []string{"pattern"},
 	}
@@ -235,16 +237,20 @@ func (*Glob) Schema() any {
 
 func (*Glob) Execute(ctx context.Context, input any) (*tools.ToolResult, error) {
 	var in struct {
-		Pattern string `json:"pattern"`
-		Path    string `json:"path"`
-		Limit   int    `json:"limit"`
-		Offset  int    `json:"offset"`
+		Pattern    string `json:"pattern"`
+		Path       string `json:"path"`
+		OutputMode string `json:"output_mode"`
+		Limit      int    `json:"limit"`
+		Offset     int    `json:"offset"`
 	}
 	if err := tools.ParseInput(input, &in); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(in.Pattern) == "" {
 		return recoverableResult("pattern cannot be empty", nil), nil
+	}
+	if in.OutputMode != "" && in.OutputMode != "files" && in.OutputMode != "count" {
+		return recoverableResult("output_mode must be files or count", nil), nil
 	}
 	pattern, err := globRegexp(in.Pattern)
 	if err != nil {
@@ -287,15 +293,73 @@ func (*Glob) Execute(ctx context.Context, input any) (*tools.ToolResult, error) 
 	for i, m := range matches {
 		paths[i] = m.path
 	}
-	page, next := paginate(paths, in.Offset, clampLimit(in.Limit))
 	summary := fmt.Sprintf("%d files match %s", len(paths), in.Pattern)
-	if next > 0 {
-		summary += fmt.Sprintf("; showing %d-%d, call again with offset=%d for more", in.Offset+1, in.Offset+len(page), next)
-	}
 	if capped {
 		summary += fmt.Sprintf("; only the first %d files were considered, narrow path", searchMaxFiles)
 	}
-	return tools.BuildToolResult(true, summary, map[string]any{"files": strings.Join(page, "\n")}), nil
+	if in.OutputMode == "count" {
+		return tools.BuildToolResult(true, summary, map[string]any{"by_folder": tally(paths, topFolder(base)), "by_type": tally(paths, fileType)}), nil
+	}
+	page, next := paginate(paths, in.Offset, clampLimit(in.Limit))
+	data := map[string]any{"files": strings.Join(page, "\n")}
+	if next > 0 {
+		summary += fmt.Sprintf(" (complete total); listing %d-%d, newest first, narrow pattern or path to find specific files", in.Offset+1, in.Offset+len(page))
+		data["by_folder"] = tally(paths, topFolder(base))
+	}
+	return tools.BuildToolResult(true, summary, data), nil
+}
+
+// tallyGroups bounds how many groups a tally names.
+const tallyGroups = 12
+
+// tally counts paths per group, largest first, on one line.
+func tally(paths []string, group func(string) string) string {
+	counts := make(map[string]int)
+	for _, path := range paths {
+		counts[group(path)]++
+	}
+	names := make([]string, 0, len(counts))
+	for name := range counts {
+		names = append(names, name)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		if counts[names[i]] != counts[names[j]] {
+			return counts[names[i]] > counts[names[j]]
+		}
+		return names[i] < names[j]
+	})
+	parts, rest := make([]string, 0, tallyGroups+1), 0
+	for i, name := range names {
+		if i >= tallyGroups {
+			rest += counts[name]
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s %d", name, counts[name]))
+	}
+	if rest > 0 {
+		parts = append(parts, fmt.Sprintf("other %d", rest))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// topFolder names the folder directly under base that holds a path.
+func topFolder(base string) func(string) string {
+	return func(path string) string {
+		if base != "" {
+			path = strings.TrimPrefix(path, base+"/")
+		}
+		if folder, _, ok := strings.Cut(path, "/"); ok {
+			return folder + "/"
+		}
+		return "(top level)"
+	}
+}
+
+func fileType(path string) string {
+	if extension := filepath.Ext(path); extension != "" && extension != filepath.Base(path) {
+		return extension
+	}
+	return "(no extension)"
 }
 
 // searchBase resolves an optional workspace-relative path to the workspace

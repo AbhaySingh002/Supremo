@@ -2,6 +2,7 @@ package repeat
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -121,5 +122,24 @@ func TestAfterToolAndUserInputHooks(t *testing.T) {
 	guard.OnUserInput(runtime.UserInputEvent{Kind: runtime.UserInputRun})
 	if guard.Chain() != nil {
 		t.Fatalf("user input left chain: %#v", guard.Chain())
+	}
+}
+
+func TestGuardQuestionsPagingThroughOneSearch(t *testing.T) {
+	guard := New(Config{})
+	page := func(name string, offset int) *models.Message {
+		return guard.Observe(models.ToolCall{Name: name, Arguments: json.RawMessage(fmt.Sprintf(`{"pattern":"**/*","offset":%d}`, offset))})
+	}
+	if page("glob", 0) != nil {
+		t.Fatal("a first search needs no reminder")
+	}
+	if reminder := page("glob", 100); reminder == nil || !strings.Contains(reminder.Content, "complete total") {
+		t.Fatalf("second page reminder = %v", reminder)
+	}
+	if page("glob", 200) != nil || page("glob", 300) != nil || page("glob", 400) == nil {
+		t.Fatal("reminders should be spaced out")
+	}
+	if page("grep", 0) != nil || page("read_file", 0) != nil || page("read_file", 100) != nil {
+		t.Fatal("a different search or reading a long file is not paging")
 	}
 }

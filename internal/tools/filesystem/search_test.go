@@ -63,19 +63,48 @@ func TestGrepFindsMatchesWithLineNumbersAndFilters(t *testing.T) {
 	}
 }
 
-func TestGrepPaginatesLargeResults(t *testing.T) {
+// A shortened result must settle how many there are and point to a narrower
+// search. Telling the model to call again made it page through everything.
+func TestShortenedSearchesGiveTotalsInsteadOfInvitingPaging(t *testing.T) {
 	var body strings.Builder
+	fixture := map[string]string{}
 	for i := 0; i < 250; i++ {
 		fmt.Fprintf(&body, "match %d\n", i)
+		fixture[fmt.Sprintf("pkg%d/file%d.go", i%2, i)] = ""
 	}
-	_, ctx := searchWorkspace(t, map[string]string{"big.txt": body.String()})
-	first := runSearch(t, ctx, &Grep{}, map[string]any{"pattern": "match"})
-	if lines := strings.Count(first.Data["results"].(string), "\n") + 1; lines != searchDefaultLimit || !strings.Contains(first.Message, "offset=100") {
-		t.Fatalf("first page lines=%d message=%q", lines, first.Message)
+	fixture["big.txt"] = body.String()
+	_, ctx := searchWorkspace(t, fixture)
+	grep := runSearch(t, ctx, &Grep{}, map[string]any{"pattern": "match"})
+	glob := runSearch(t, ctx, &Glob{}, map[string]any{"pattern": "**/*.go"})
+	for _, test := range []struct {
+		message, list, total string
+	}{{grep.Message, grep.Data["results"].(string), "250 matches"}, {glob.Message, glob.Data["files"].(string), "250 files"}} {
+		if !strings.HasPrefix(test.message, test.total) || !strings.Contains(test.message, "narrow") || strings.Count(test.list, "\n")+1 != searchDefaultLimit {
+			t.Fatalf("shortened result = %q", test.message)
+		}
+		for _, invitation := range []string{"call again", "offset", "for more"} {
+			if strings.Contains(test.message, invitation) {
+				t.Fatalf("%q invites paging", test.message)
+			}
+		}
+	}
+	if glob.Data["by_folder"] != "pkg0/ 125, pkg1/ 125" {
+		t.Fatalf("by_folder = %q", glob.Data["by_folder"])
 	}
 	last := runSearch(t, ctx, &Grep{}, map[string]any{"pattern": "match", "offset": 200})
-	if lines := strings.Count(last.Data["results"].(string), "\n") + 1; lines != 50 || strings.Contains(last.Message, "offset=") {
-		t.Fatalf("last page lines=%d message=%q", lines, last.Message)
+	if lines := strings.Count(last.Data["results"].(string), "\n") + 1; lines != 50 {
+		t.Fatalf("an explicit offset returned %d lines", lines)
+	}
+}
+
+func TestGlobCountsWithoutListing(t *testing.T) {
+	_, ctx := searchWorkspace(t, map[string]string{"a.go": "", "x/b.go": "", "x/y/c.go": "", "x/d.md": "", "Makefile": ""})
+	count := runSearch(t, ctx, &Glob{}, map[string]any{"pattern": "**/*", "output_mode": "count"})
+	if !strings.HasPrefix(count.Message, "5 files") || count.Data["files"] != nil || count.Data["by_folder"] != "x/ 3, (top level) 2" || count.Data["by_type"] != ".go 3, (no extension) 1, .md 1" {
+		t.Fatalf("count = %q %#v", count.Message, count.Data)
+	}
+	if bad := runSearch(t, ctx, &Glob{}, map[string]any{"pattern": "*", "output_mode": "tree"}); bad.Success {
+		t.Fatal("an unknown mode was accepted")
 	}
 }
 

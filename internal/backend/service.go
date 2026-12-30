@@ -9,6 +9,7 @@ import (
 
 	"github.com/AbhaySingh002/supremo/internal/agent"
 	"github.com/AbhaySingh002/supremo/internal/api"
+	"github.com/AbhaySingh002/supremo/internal/browser"
 	contextcompiler "github.com/AbhaySingh002/supremo/internal/context"
 	interactionbroker "github.com/AbhaySingh002/supremo/internal/interaction"
 	"github.com/AbhaySingh002/supremo/internal/interaction/questions"
@@ -34,6 +35,7 @@ type Service struct {
 	compiler     *contextcompiler.Compiler
 	questions    *questions.Service
 	interactions *interactionbroker.Broker
+	browser      *browser.Manager // nil when the frontend has none
 
 	ctx       context.Context
 	cancel    context.CancelFunc

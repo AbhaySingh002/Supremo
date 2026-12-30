@@ -240,6 +240,22 @@ func (m *PlanQuestionModel) Update(msg tea.Msg) (*PlanQuestionModel, tea.Cmd) {
 	return m, nil
 }
 
+// Click answers with the option drawn on a clicked line of plain text.
+func (m *PlanQuestionModel) Click(line string) (tea.Cmd, bool) {
+	if m.customAnswer || len(m.request.Questions) == 0 {
+		return nil, false
+	}
+	question := m.request.Questions[m.question]
+	for i, option := range question.Options {
+		if strings.Contains(line, fmt.Sprintf("%d. %s", i+1, option.Label)) {
+			m.SetOption(i)
+			m.answers[question.ID] = option.Label
+			return m.advanceQuestion(), true
+		}
+	}
+	return nil, false
+}
+
 // Scroll moves the question text.
 func (m *PlanQuestionModel) Scroll(lines int) { m.body.SetYOffset(m.body.YOffset() + lines) }
 
@@ -250,7 +266,14 @@ func (m *PlanQuestionModel) View(width, height int) string {
 	}
 	m.resize(width, height)
 	total := len(m.request.Questions)
-	badge := m.styles.Warning.Bold(true).Render(fmt.Sprintf("PLAN DECISION [%d/%d]", m.question+1, total))
+	badge := "PLAN DECISION"
+	if header := m.request.Questions[m.question].Header; header != "" {
+		badge = strings.ToUpper(header)
+	}
+	if total > 1 {
+		badge += fmt.Sprintf(" [%d/%d]", m.question+1, total)
+	}
+	badge = m.styles.Warning.Bold(true).Render(badge)
 	footer := m.footerView()
 	content := strings.Join([]string{badge, m.body.View(), footer}, "\n\n")
 	return components.Card(m.styles.Overlay, m.boxWidth, "", content)

@@ -34,6 +34,7 @@ type transcriptEntry struct {
 	streaming  bool // still receiving assistant or reasoning deltas
 	flushed    int  // bytes of a streaming answer already rendered for good
 	expanded   bool // opened with a click
+	opened     bool // first of a folded step whose parts are shown
 	tool       string
 	toolStatus string
 	toolCallID string
@@ -58,6 +59,19 @@ func (m *Model) appendEntry(kind entryKind, content string) {
 func (m *Model) addEntry(entry transcriptEntry) {
 	m.entries = append(m.entries, entry)
 	m.dirty = true
+	if last := len(m.entries) - 2; last >= 0 && m.midway(last) {
+		m.redrawLast(last)
+	}
+}
+
+// midway reports whether an assistant message was a remark on the way to an
+// answer: the agent went on working right after it.
+func (m Model) midway(index int) bool {
+	if m.entries[index].kind != entryAssistant || index+1 >= len(m.entries) {
+		return false
+	}
+	next := m.entries[index+1]
+	return next.kind == entryThought || next.kind == entryTool && next.tool != "local_shell"
 }
 
 // activityRow reports whether an entry is a progress row of a turn.
@@ -157,11 +171,11 @@ const thoughtPreviewLines = 3
 func (m Model) renderThought(entry transcriptEntry, expanded bool) string {
 	width := max(1, m.textWidth()-2)
 	content := strings.TrimSpace(stripReasoningTags(entry.content))
-	marker, label := m.styles.Muted.Render(m.styles.Glyph("✻", "*"))+" ", "Thought"
+	marker, label := m.styles.QuietAccent.Render(m.styles.Glyph("✻", "*"))+" ", "Thought"
 	if entry.duration >= time.Second {
 		label = "Thought for " + formatDuration(entry.duration)
 	}
-	header := marker + m.styles.Muted.Render(label)
+	header := marker + m.styles.Faint.Render(label)
 	if content == "" && entry.streaming {
 		return ""
 	}
@@ -180,12 +194,17 @@ func (m Model) renderThought(entry transcriptEntry, expanded bool) string {
 	if !expanded && len(lines) > thoughtPreviewLines {
 		lines = lines[len(lines)-thoughtPreviewLines:]
 	}
+	style := m.styles.Faint
+	if entry.streaming {
+		style = m.styles.Dim // what is happening now is a little louder
+	}
 	for i, line := range lines {
-		lines[i] = m.styles.Dim.Render(strings.TrimRight(line, " "))
+		lines[i] = style.Render(strings.TrimRight(line, " "))
 	}
 	body := strings.Join(lines, "\n")
 	if entry.streaming && !expanded {
-		return components.Hang(marker, body) // the status line already says "Thinking"
+		// The status line already says "Thinking"; here the icon is enough.
+		return components.Hang(m.styles.Accent.Render(m.spinner.View())+" ", body)
 	}
 	return header + "\n" + components.Hang("  ", body)
 }

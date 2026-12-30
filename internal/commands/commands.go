@@ -49,6 +49,7 @@ const (
 	Config       Kind = "config"
 	Context      Kind = "context"
 	Trust        Kind = "trust"
+	Browser      Kind = "browser"
 )
 
 // Intent is a validated command request. Value carries a canonical alias
@@ -150,6 +151,7 @@ func standardCommands() []Command {
 		cmd("/config", "View, reload, or update embedding configuration", Config, configArgs),
 		cmd("/context", "Inspect compiled request context", Context, contextArgs),
 		cmd("/trust", "View or grant workspace trust", Trust, trustArgs),
+		cmd("/browser", "Add, upgrade, or remove the web browser", Browser, exact(0)),
 	}
 }
 

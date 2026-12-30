@@ -241,6 +241,12 @@ func (s *Server) dispatch(ctx context.Context, request api.RPCRequest) (any, err
 			return nil, err
 		}
 		return s.backend.WorkspaceDiff(ctx)
+	case "browser.status":
+		var params api.BrowserStatusRequest
+		return call(ctx, request.Params, &params, s.backend.BrowserStatus)
+	case "browser.configure":
+		var params api.ConfigureBrowserRequest
+		return call(ctx, request.Params, &params, s.backend.ConfigureBrowser)
 	case "workspace.health":
 		if err := noParams(request.Params); err != nil {
 			return nil, err

@@ -56,6 +56,9 @@ type ToolMetadata struct {
 	// information (web research) rather than dispatching work, making it
 	// eligible during Plan Mode research.
 	PlanResearchSafe bool
+	// Offered decides, for each request, whether the model is told about the
+	// tool. Nil means always.
+	Offered func() bool
 }
 
 // ToolDescriptor is the validated, prompt-safe view of one registered tool.
@@ -226,6 +229,7 @@ type Registry struct{ tools map[string]registeredTool }
 type registeredTool struct {
 	tool       Tool
 	descriptor ToolDescriptor
+	offered    func() bool
 }
 
 func NewRegistry() *Registry { return &Registry{tools: make(map[string]registeredTool)} }
@@ -248,7 +252,7 @@ func (r *Registry) Register(tool Tool, metadata ...ToolMetadata) error {
 	if err != nil {
 		return err
 	}
-	r.tools[tool.Name()] = registeredTool{tool: tool, descriptor: descriptor}
+	r.tools[tool.Name()] = registeredTool{tool: tool, descriptor: descriptor, offered: meta.Offered}
 	return nil
 }
 
@@ -285,7 +289,9 @@ func (r *Registry) Catalog() (ToolCatalog, error) {
 	}
 	catalog := ToolCatalog{Tools: make([]ToolDescriptor, 0, len(r.tools))}
 	for _, registered := range r.tools {
-		catalog.Tools = append(catalog.Tools, registered.descriptor)
+		if registered.offered == nil || registered.offered() {
+			catalog.Tools = append(catalog.Tools, registered.descriptor)
+		}
 	}
 	sort.Slice(catalog.Tools, func(i, j int) bool { return catalog.Tools[i].Name < catalog.Tools[j].Name })
 	return catalog, nil
@@ -338,6 +344,9 @@ func mergeMetadata(base, override ToolMetadata) ToolMetadata {
 	}
 	if override.ParallelSafe {
 		base.ParallelSafe = true
+	}
+	if override.Offered != nil {
+		base.Offered = override.Offered
 	}
 	if override.PlanResearchSafe {
 		base.PlanResearchSafe = true

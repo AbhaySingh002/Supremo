@@ -18,6 +18,10 @@ type Theme struct {
 	Primary        color.Color
 	Secondary      color.Color
 	Dim            color.Color
+	Faint          color.Color
+	QuietAdded     color.Color
+	QuietRemoved   color.Color
+	QuietAccent    color.Color
 	Border         color.Color
 	Accent         color.Color
 	Assistant      color.Color
@@ -48,7 +52,7 @@ func Default() Theme {
 	no := lipgloss.NoColor{}
 	if os.Getenv("NO_COLOR") != "" {
 		return Theme{
-			Base: base, Background: no, Surface: no, Primary: no, Secondary: no, Dim: no, Border: no, Accent: no,
+			Base: base, Background: no, Surface: no, Primary: no, Secondary: no, Dim: no, Faint: no, QuietAdded: no, QuietRemoved: no, QuietAccent: no, Border: no, Accent: no,
 			Assistant: no, User: no, Plan: no, Success: no, Warning: no, Error: no, Info: no,
 			ApprovalDanger: no, NoColor: true,
 		}
@@ -63,6 +67,10 @@ func Default() Theme {
 		Primary:        no,
 		Secondary:      tone("#5B6270", "#A7ADB8"),
 		Dim:            tone("#747B87", "#858C98"),
+		Faint:          tone("#8A919D", "#6A717D"),
+		QuietAdded:     tone("#3C8259", "#6DB188"),
+		QuietRemoved:   tone("#B5505E", "#CC7580"),
+		QuietAccent:    tone("#8F6D1F", "#BE9A52"),
 		Border:         tone("#B4BAC4", "#5A6475"),
 		Accent:         accent,
 		Assistant:      accent,

@@ -55,15 +55,27 @@ func tokenSummary(inputTokens, outputTokens, contextLimit int) string {
 	return fmt.Sprintf("%s / %s (%d%%)", formatTokens(used), formatTokens(contextLimit), (used*100+contextLimit/2)/contextLimit)
 }
 
-// approvalModeLabel names the active approval mode for the status line.
+// approvalModeLabel names the active approval mode, and approvalModeDetail
+// spells out what it means.
 func approvalModeLabel(mode string) string {
 	switch mode {
 	case "batman":
-		return "ask before risky actions"
+		return "ASK RISKY"
 	case "superman":
-		return "auto-approve everything"
+		return "AUTO-APPROVE"
 	default:
-		return "ask before changes"
+		return "ASK CHANGES"
+	}
+}
+
+func approvalModeDetail(mode string) string {
+	switch mode {
+	case "batman":
+		return "reads run automatically · risky actions ask first"
+	case "superman":
+		return "everything runs without asking"
+	default:
+		return "reads run automatically · changes and commands ask first"
 	}
 }
 
@@ -104,36 +116,40 @@ func (m Model) statusLine() string {
 	if layout := m.composerLayout(); len(layout.rows) > layout.visibleRows {
 		left = append(left, m.styles.Muted.Render(fmt.Sprintf("line %d of %d", composerCursorRow(layout)+1, len(layout.rows))))
 	}
-	right := make([]string, 0, 4)
-	if place := shortenPath(m.workspace); place != "" && len(m.entries) > 0 {
-		if m.workspaceInfo.branch != "" {
-			place += " (" + m.workspaceInfo.branch + ")"
-		}
-		right = append(right, place) // the first to go when space is short
-	}
+	right := make([]string, 0, 3) // the first to go when space is short
 	if m.debug {
 		right = append(right, m.session.ID)
 	}
-	if label := m.modelLabel(); label != "" {
-		right = append(right, label)
-	}
 	if usage := tokenSummary(m.inputTokens, m.outputTokens, m.contextLimit); usage != "" {
-		right = append(right, usage)
+		if m.contextLimit > 0 {
+			right = append(right, m.contextMeter()+" "+m.styles.Muted.Render(usage))
+		}
+		right = append(right, m.styles.Muted.Render(usage))
 	}
-	joined, tip := strings.Join(left, m.styles.Muted.Render(" · ")), ""
-	if len(left) == 1 && m.active == nil {
-		tip = m.styles.Dim.Render(" · shift+tab to change")
-	}
-	for ; len(right) > 0; right = right[1:] {
-		status := strings.Join(right, " · ")
-		if components.Width(joined)+components.Width(status)+2 <= m.textWidth() {
-			if hinted := joined + tip; components.Width(hinted)+components.Width(status)+2 <= m.textWidth() {
-				joined = hinted
-			}
-			return components.SplitLine(joined, m.styles.Muted.Render(status), m.textWidth())
+	joined := strings.Join(left, m.styles.Muted.Render(" · "))
+	if len(left) == 1 && m.trusted {
+		detail := joined + m.styles.Muted.Render(" · "+approvalModeDetail(m.session.ApprovalMode))
+		if len(right) > 0 && components.Width(detail)+components.Width(right[len(right)-1])+2 <= m.textWidth() || len(right) == 0 {
+			joined = detail
 		}
 	}
-	return components.Truncate(joined+tip, m.textWidth())
+	for _, status := range right {
+		if components.Width(joined)+components.Width(status)+2 <= m.textWidth() {
+			return components.SplitLine(joined, status, m.textWidth())
+		}
+	}
+	return components.Truncate(joined, m.textWidth())
+}
+
+// contextMeter shows how full the model's context window is.
+func (m Model) contextMeter() string {
+	const cells = 10
+	filled := min(cells, ((m.inputTokens+m.outputTokens)*cells+m.contextLimit/2)/m.contextLimit)
+	style := m.styles.Accent
+	if filled >= cells*8/10 {
+		style = m.styles.Error
+	}
+	return style.Render(strings.Repeat(m.styles.Glyph("█", "#"), filled)) + m.styles.Dim.Render(strings.Repeat(m.styles.Glyph("░", "-"), cells-filled))
 }
 
 // renderTodos draws the agent's checklist.
@@ -155,7 +171,7 @@ func (m Model) renderTodos(items []api.TodoItem) string {
 func (m Model) helpText() string {
 	rows := [][2]string{
 		{"enter", "send"}, {"ctrl+j, shift+enter", "new line"}, {"esc", "stop the run, close a dialog"},
-		{"shift+tab", "change approval mode"}, {"ctrl+p", "toggle plan mode"}, {"ctrl+o", "full detail of every step"},
+		{"shift+tab", "change approval mode"}, {"ctrl+p", "all commands"}, {"ctrl+t", "toggle plan mode"}, {"ctrl+o", "full detail of every step"},
 		{"wheel, pgup, pgdn", "scroll the chat"}, {"ctrl+home, ctrl+end", "first or latest message"},
 		{"drag", "copy text"}, {"click a step", "show its output"},
 		{"↑ ↓", "previous prompts"}, {"ctrl+r", "search previous prompts"}, {"ctrl+l", "redraw the screen"},

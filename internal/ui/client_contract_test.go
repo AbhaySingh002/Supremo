@@ -146,7 +146,7 @@ func TestRestoredToolCallsMatchLiveOnes(t *testing.T) {
 	u := newUITest(t, 80, 24)
 	u.m.replaceTranscript(u.m.transcriptFromMessages(messages))
 	u.send(nil)
-	u.want("chat", u.chat(), "● Looking.", "✓ Read main.go · lines 1-2 of 2", `✗ Search "TODO"`)
+	u.want("chat", u.chat(), "● Looking.", `✓ Searched once, read 1 file · main.go, "TODO" · 1 failed`)
 }
 
 func TestRetainedOutputLoadsWithTheTranscript(t *testing.T) {

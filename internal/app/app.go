@@ -9,6 +9,7 @@ import (
 
 	"github.com/AbhaySingh002/supremo/internal/agent"
 	"github.com/AbhaySingh002/supremo/internal/backend"
+	"github.com/AbhaySingh002/supremo/internal/browser"
 	contextcompiler "github.com/AbhaySingh002/supremo/internal/context"
 	interactionbroker "github.com/AbhaySingh002/supremo/internal/interaction"
 	"github.com/AbhaySingh002/supremo/internal/interaction/questions"
@@ -57,6 +58,7 @@ type App struct {
 	State           *state.Store
 	Context         *contextcompiler.Compiler
 	Backend         *backend.Service
+	Browser         *browser.Manager
 	Workspace       string
 	Trusted         bool
 
@@ -136,6 +138,11 @@ func NewWithRuntimeOverrides(overrides providers.RuntimeOverrides) (*App, error)
 		return nil, err
 	}
 
+	browserManager := browser.New(state.DataDir())
+	if err := registerBrowserTools(registry, browserManager, questionService); err != nil {
+		return nil, err
+	}
+
 	// 5. Initialize the durable transcript.
 	transcript, err := agent.NewDurableMemory(workspace)
 	if err != nil {
@@ -177,7 +184,10 @@ func NewWithRuntimeOverrides(overrides providers.RuntimeOverrides) (*App, error)
 		return nil, fmt.Errorf("initialize backend service: %w", err)
 	}
 
+	backendService.SetBrowser(browserManager)
+
 	return &App{
+		Browser:         browserManager,
 		Agent:           runtimes,
 		Runtimes:        runtimes,
 		Subagents:       subagents,
@@ -209,6 +219,7 @@ func (a *App) Close() error {
 	if a.Runtimes != nil {
 		runtimeErr = a.Runtimes.Close()
 	}
+	a.Browser.CloseAll()
 	if a.Workspace != "" {
 		stateErr = state.CloseWorkspace(a.Workspace)
 	}

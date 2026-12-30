@@ -14,6 +14,7 @@ type ComposerKeyMap struct {
 	Newline    key.Binding
 	Complete   key.Binding
 	Transcript key.Binding
+	Commands   key.Binding
 	Plans      key.Binding
 	ToggleMode key.Binding
 	Redraw     key.Binding
@@ -60,7 +61,8 @@ func newKeyMap() KeyMap {
 
 			Complete:   key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "complete")),
 			Transcript: key.NewBinding(key.WithKeys("ctrl+o"), key.WithHelp("ctrl+o", "full detail")),
-			Plans:      key.NewBinding(key.WithKeys("ctrl+p"), key.WithHelp("ctrl+p", "plan mode")),
+			Plans:      key.NewBinding(key.WithKeys("ctrl+t"), key.WithHelp("ctrl+t", "plan mode")),
+			Commands:   key.NewBinding(key.WithKeys("ctrl+p"), key.WithHelp("ctrl+p", "commands")),
 			ToggleMode: key.NewBinding(key.WithKeys("shift+tab"), key.WithHelp("shift+tab", "approval mode")),
 			Redraw:     key.NewBinding(key.WithKeys("ctrl+l"), key.WithHelp("ctrl+l", "redraw")),
 			History:    key.NewBinding(key.WithKeys("ctrl+r"), key.WithHelp("ctrl+r", "history")),

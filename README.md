@@ -40,6 +40,16 @@ supremo update --check    # only check
 
 Releases before v2.1.9 do not have `supremo update`; run the install command above once.
 
+#### Web browser (optional)
+
+```sh
+supremo browser install   # add it, or upgrade to the newest version
+supremo browser           # show its state
+supremo browser remove    # delete it again
+```
+
+Supremo can use [Obscura](https://github.com/h4ckf0r0day/obscura), a small open-source browser (Apache-2.0), for pages that need JavaScript, clicking, or filling in forms. You can also type `/browser` in a chat, or just say yes when Supremo asks. If you say no, nothing is downloaded and everything else works the same.
+
 <details>
 <summary><strong>Build via Go or from Source</strong></summary>
 <br />
@@ -92,8 +102,9 @@ supremo
 | **📊 Exact Token Accounting** | Live token meter (`0k/1048k`). Precise request envelopes compiled before dispatch. |
 | **⚡ Modern Charm v2 TUI** | Powered by `bubbletea/v2`, `lipgloss/v2`, and `bubbles/v2`. Smooth animations and OS task progress bars. |
 | **🌐 Web Search & Documentation Fetch** | Built-in DuckDuckGo search (`web_search`) and HTML article extraction (`web_fetch`) with SSRF filtering and NAT64 IPv6 support. |
+| **🧿 Optional Real Browser** | Say yes once and Supremo sets up Obscura for macOS, Linux, or Windows, then opens JavaScript pages and, with your approval, clicks and fills in forms. |
 | **🛡️ Safe by Construction** | CAS filesystem locking, atomic writes, and tiered approval gates (`batman`, `strict`, `superman`, `dry-run`). |
-| **🧭 Plan Mode & AST Shell Validation** | Draft architectural plans (<kbd>Ctrl</kbd>+<kbd>P</kbd>) with safe read-only shell commands validated by AST parser (`mvdan.cc/sh/v3/syntax`). |
+| **🧭 Plan Mode & AST Shell Validation** | Draft architectural plans (<kbd>Ctrl</kbd>+<kbd>T</kbd>) with safe read-only shell commands validated by AST parser (`mvdan.cc/sh/v3/syntax`). |
 | **🤖 Isolated Subagents** | Delegate sub-tasks to child agent sessions with scoped authority. |
 | **🔌 Headless & API** | Scriptable CLI flags for CI/CD and authenticated loopback HTTP/SSE server. |
 
@@ -122,6 +133,7 @@ supremo
 | `/plan [goal]` | Toggle Plan Mode or research objective |
 | `/trust [allow]` | View or grant workspace trust |
 | `/diff` | Interactive workspace diff viewer |
+| `/browser` | Add, upgrade, or remove the web browser |
 | `/tasks` | Inspect durable tasks, checklists, and plan state |
 | `/resume` / `/session` | Search, switch, or delete earlier chats |
 | `/new` | Start a new chat |
@@ -135,19 +147,20 @@ supremo
 | <kbd>Enter</kbd> | Composer | Send prompt or accept modal |
 | <kbd>@</kbd> | Composer | Fuzzy-attach file or directory |
 | <kbd>/</kbd> | Composer | Open command palette |
-| <kbd>Ctrl</kbd>+<kbd>P</kbd> | Composer | Toggle Plan Mode |
+| <kbd>Ctrl</kbd>+<kbd>P</kbd> | Composer | Open or close the list of every command |
+| <kbd>Ctrl</kbd>+<kbd>T</kbd> | Composer | Toggle Plan Mode |
 | <kbd>Shift</kbd>+<kbd>Tab</kbd> | Composer | Cycle approval modes (`batman` ➔ `superman` ➔ `strict`) |
 | <kbd>↑</kbd> / <kbd>Ctrl</kbd>+<kbd>R</kbd> | Composer | Recall or search earlier prompts |
 | <kbd>Ctrl</kbd>+<kbd>O</kbd> | Composer | Show or hide full detail: tool output and reasoning |
 | Wheel, <kbd>PgUp</kbd> / <kbd>PgDn</kbd> | Chat | Scroll; <kbd>Ctrl</kbd>+<kbd>Home</kbd> / <kbd>Ctrl</kbd>+<kbd>End</kbd> jump to the first or latest message |
 | Drag | Chat | Select and copy text |
-| Click | Chat | Show or hide the output of a step |
+| Click | Chat | Open a folded step such as "Searched 3 times, read 2 files", or show the output of one row |
 | <kbd>Enter</kbd> | Active Run | Queue a message for when the run ends |
 | <kbd>Esc</kbd> | Global | Stop the run or close the open dialog |
 | <kbd>Ctrl</kbd>+<kbd>C</kbd> | Global | Stop the run, clear the prompt, or exit when pressed twice |
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Composer | Suspend to the shell (`fg` returns) |
 
-Supremo uses the whole terminal window and gives your previous screen back when you exit. To use your terminal's own text selection instead, hold <kbd>Fn</kbd> in Terminal.app, <kbd>Option</kbd> in iTerm2, or <kbd>Shift</kbd> in most other terminals while dragging.
+Supremo uses the whole terminal window and gives your previous screen back when you exit. The bar at the top stays in place while the chat scrolls; its brain moves while Supremo works, turns blue when it needs your permission, and green or red when a run ends. Set `SUPREMO_ANIMATIONS=off` for a still interface. To use your terminal's own text selection instead, hold <kbd>Fn</kbd> in Terminal.app, <kbd>Option</kbd> in iTerm2, or <kbd>Shift</kbd> in most other terminals while dragging.
 
 #### Continue a chat
 

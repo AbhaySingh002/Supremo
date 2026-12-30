@@ -378,6 +378,12 @@ func (m *Model) finishRun(run api.Run) {
 	}
 	m.addRunOutcome(run)
 	m.endTask()
+	switch run.Status {
+	case "completed":
+		m.brain.outcome, m.brain.outcomeAt = components.BrainDone, time.Now()
+	case "failed":
+		m.brain.outcome, m.brain.outcomeAt = components.BrainTroubled, time.Now()
+	}
 	m.pendingInteraction = ""
 	if m.surface == surfaceApproval || m.surface == surfacePlanQuestion {
 		m.closeSurface()

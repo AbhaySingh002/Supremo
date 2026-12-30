@@ -74,11 +74,17 @@ func (m Model) updateMouse(msg tea.MouseMsg) (Model, tea.Cmd) {
 	if _, ok := msg.(tea.MouseWheelMsg); ok {
 		return m.updateWheel(msg, screen)
 	}
+	if _, ok := msg.(tea.MouseClickMsg); ok && mouse.Button == tea.MouseLeft {
+		if clicked, cmd, handled := m.clickDialog(mouse.Y); handled {
+			return clicked, cmd
+		}
+	}
 	if screen.modal {
 		return m, nil
 	}
 	column := max(0, mouse.X-m.gutter())
-	at := feedPoint{line: m.feed.start(screen.feedRows) + min(max(0, mouse.Y), screen.feedRows-1), column: column}
+	row := mouse.Y - len(screen.top) // within the conversation
+	at := feedPoint{line: m.feed.start(screen.feedRows) + min(max(0, row), screen.feedRows-1), column: column}
 	at.line = min(at.line, max(0, m.feed.len()-1))
 	switch msg.(type) {
 	case tea.MouseClickMsg:
@@ -86,14 +92,17 @@ func (m Model) updateMouse(msg tea.MouseMsg) (Model, tea.Cmd) {
 		if mouse.Button != tea.MouseLeft {
 			return m, nil
 		}
-		if mouse.Y < screen.feedRows {
+		if row < 0 {
+			return m, nil // the top bar
+		}
+		if row < screen.feedRows {
 			if m.feed.len() > 0 {
 				m.feed.selection = &textSelection{anchor: at, head: at, dragging: true}
 			}
 			return m, nil
 		}
-		if row := mouse.Y - screen.composerTop; screen.composerTop >= 0 && row >= 0 && row < m.input.Height() {
-			m.placeComposerCursor(row, column-composerInset-m.composerPromptWidth())
+		if line := mouse.Y - screen.composerTop; screen.composerTop >= 0 && line >= 0 && line < m.input.Height() {
+			m.placeComposerCursor(line, column-composerInset-m.composerPromptWidth())
 		}
 	case tea.MouseMotionMsg:
 		if m.feed.selection == nil || !m.feed.selection.dragging {
@@ -101,9 +110,9 @@ func (m Model) updateMouse(msg tea.MouseMsg) (Model, tea.Cmd) {
 		}
 		m.feed.selection = &textSelection{anchor: m.feed.selection.anchor, head: at, dragging: true}
 		// Dragging past an edge keeps scrolling.
-		if mouse.Y <= 0 {
+		if row <= 0 {
 			m.scrollBy(-1)
-		} else if mouse.Y >= screen.feedRows-1 {
+		} else if row >= screen.feedRows-1 {
 			m.scrollBy(1)
 		}
 	case tea.MouseReleaseMsg:
@@ -127,6 +136,24 @@ func (m Model) updateMouse(msg tea.MouseMsg) (Model, tea.Cmd) {
 	return m, nil
 }
 
+// clickDialog answers an open question with the option under the pointer.
+func (m Model) clickDialog(row int) (Model, tea.Cmd, bool) {
+	browser, question := m.browser != nil && m.browser.choice != nil, m.surface == surfacePlanQuestion && m.planQuestion != nil
+	if !browser && !question {
+		return m, nil, false
+	}
+	rows := strings.Split(ansi.Strip(m.View().Content), "\n")
+	if row < 0 || row >= len(rows) {
+		return m, nil, false
+	}
+	if browser {
+		m, cmd := m.runBrowser(m.browser.choice.Click(rows[row]))
+		return m, cmd, true
+	}
+	cmd, handled := m.planQuestion.Click(rows[row])
+	return m, cmd, handled
+}
+
 func (m Model) updateWheel(msg tea.MouseMsg, screen screenLayout) (Model, tea.Cmd) {
 	delta, code := 0, rune(0)
 	switch msg.Mouse().Button {
@@ -143,9 +170,9 @@ func (m Model) updateWheel(msg tea.MouseMsg, screen screenLayout) (Model, tea.Cm
 	case m.selector != nil:
 		return m.updateFocused(tea.KeyPressMsg{Code: code})
 	case screen.modal:
-	case m.surface == surfaceApproval && m.approval != nil && msg.Mouse().Y >= screen.feedRows:
+	case m.surface == surfaceApproval && m.approval != nil && msg.Mouse().Y >= len(screen.top)+screen.feedRows:
 		m.approval.Scroll(delta)
-	case m.surface == surfacePlanQuestion && m.planQuestion != nil && msg.Mouse().Y >= screen.feedRows:
+	case m.surface == surfacePlanQuestion && m.planQuestion != nil && msg.Mouse().Y >= len(screen.top)+screen.feedRows:
 		m.planQuestion.Scroll(delta)
 	default:
 		m.scrollBy(delta)
@@ -158,12 +185,13 @@ func (m *Model) openEntryAt(line int) tea.Cmd {
 	if line >= m.feed.len() || m.feed.expanded {
 		return nil
 	}
-	index := m.feed.line(line).entry
-	if kind := m.entries[index].kind; kind != entryTool && kind != entryThought || ansi.Strip(m.feed.line(line).text) == "" {
+	clicked := m.feed.line(line)
+	if kind := m.entries[clicked.entry].kind; kind != entryTool && kind != entryThought || ansi.Strip(clicked.text) == "" {
 		return nil
 	}
-	m.toggleEntry(index)
-	return m.loadMissingDetails(m.entries[index])
+	m.toggleStep(clicked)
+	from, to := m.step(clicked.entry)
+	return m.loadMissingDetails(m.entries[from:to]...)
 }
 
 // placeComposerCursor moves the prompt's cursor to a clicked cell.

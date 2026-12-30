@@ -46,6 +46,13 @@ func main() {
 		printUsage(os.Stdout)
 		return
 	}
+	if options.browser != "" {
+		if err := runBrowser(options.browser); err != nil {
+			fmt.Fprintln(os.Stderr, "Browser:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if options.update {
 		if err := runUpdate(options.check); err != nil {
 			fmt.Fprintln(os.Stderr, "Update failed:", err)
@@ -147,7 +154,8 @@ type cliOptions struct {
 	version   bool
 	help      bool
 	update    bool
-	check     bool // with update: report a newer release without installing it
+	browser   string // the action of `supremo browser`
+	check     bool   // with update: report a newer release without installing it
 	debug     bool
 	prompt    string
 	session   string
@@ -175,6 +183,9 @@ func parseCLI(args []string, stdin *os.File) (cliOptions, error) {
 			return cliOptions{}, errors.New("update accepts only --check")
 		}
 		return options, nil
+	}
+	if action, ok := browserAction(args); ok {
+		return cliOptions{browser: action}, nil
 	}
 	options := cliOptions{listen: "127.0.0.1:0"}
 	if len(args) > 0 && args[0] == "serve" {
@@ -400,6 +411,7 @@ func printUsage(output io.Writer) {
 	fmt.Fprintln(output, "       echo 'prompt' | supremo [flags]")
 	fmt.Fprintln(output, "       supremo serve [--listen 127.0.0.1:0]")
 	fmt.Fprintln(output, "       supremo update [--check]")
+	fmt.Fprintln(output, "       supremo browser [status|install|upgrade|off|remove]")
 	fmt.Fprintln(output, "\nChats: --continue/-c (most recent), --resume/-r [id] (pick one, or open it by ID), --session <id>")
 	fmt.Fprintln(output, "One-shot flags: --prompt/-p, --plan, --approve; combine with --continue or --resume <id>")
 	fmt.Fprintln(output, "Runtime configuration: --provider, --model, --endpoint, --api-key")

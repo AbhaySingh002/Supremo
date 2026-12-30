@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -26,8 +27,11 @@ func TestThoughtsPreviewThenCollapse(t *testing.T) {
 	u.want("live preview", u.view(), "step 18", "step 20", "esc to interrupt")
 	u.reject("live preview", u.view(), "step 17", "<thought>")
 	u.text("Answer.")
-	u.want("chat", u.chat(), "✻ Thought")
-	u.reject("chat", u.chat(), "step 20")
+	u.reject("a passing thought", u.chat(), "Thought", "step 20")
+	u.m.entries[0].duration = 4 * time.Second
+	u.m.resetFeed()
+	u.send(nil)
+	u.want("a long thought", u.chat(), "✻ Thought for 4.0s")
 }
 
 func TestThoughtLinesStayWithinWidth(t *testing.T) {
@@ -68,10 +72,10 @@ func TestFullDetailShowsEverythingAndToggles(t *testing.T) {
 	u.think("**check** the `handlers` first")
 	u.event(api.EventToolCall, api.ToolCall{Tool: "grep", CallID: "g", Arguments: `{"pattern":"TODO","path":"internal"}`})
 	u.event(api.EventToolResult, api.ToolResult{ToolCallID: "g", ToolName: "grep", Content: "2 files match TODO\n\na.go:1\nb.go:9"})
-	u.want("chat", u.chat(), `✓ Search "TODO" in internal · 2 files match TODO`)
+	u.want("chat", u.chat(), `✓ Search "TODO" in internal · 2 files`)
 	u.reject("chat", u.chat(), "b.go:9", "handlers")
 	u.key("ctrl+o")
-	u.want("full detail", u.view(), "check the", "handlers", "b.go:9", "full detail", composerPlaceholder)
+	u.want("full detail", u.view(), "check the", "handlers", "b.go:9", "full detail", "it will be queued")
 	u.reject("full detail", u.chat(), "**")
 	u.text("Found them.")
 	u.want("full detail", u.view(), "Found them.")
@@ -95,13 +99,16 @@ func TestToolRows(t *testing.T) {
 	for _, test := range []struct{ name, got, want string }{
 		{"path is workspace relative", row("read_file", `{"path":"/work/app/main.go","start_line":3,"end_line":9}`, "completed", "main.go\nlines 3-9 of 40\nhash: 1"), "✓ Read main.go:3-9 · lines 3-9 of 40"},
 		{"restored arguments", row("rename_file", `rename_file {"old_path":"a.go","new_path":"b.go"}`, "completed", ""), "✓ Rename a.go → b.go"},
-		{"multi-line command", row("execute_command", `{"command":"sh","args":["-c","one\ntwo"]}`, "completed", ""), `✓ Run sh -c $'one\ntwo'`},
+		{"multi-line command", row("execute_command", `{"command":"sh","args":["-c","one\ntwo"]}`, "completed", ""), "✓ Run one two"},
 		{"failure explains itself", row("read_file", `{"path":"nope"}`, "failed", "Error: no such file"), "✗ Read nope\n  ⎿ Error: no such file"},
 		{"exit status", row("execute_command", `{"command":"make"}`, "failed", `{"stdout":"boom","exit_code":2}`), "✗ Run make · exit 2\n  ⎿ boom"},
 	} {
 		if test.got != test.want {
 			t.Errorf("%s:\n got %q\nwant %q", test.name, test.got, test.want)
 		}
+	}
+	if got, want := row("execute_command", `{"command":"go test"}`, "completed", `{"stdout":"FAIL x","exit_code":1}`), "✗ Run go test · exit 1\n  ⎿ FAIL x"; got != want {
+		t.Errorf("a command that exits with an error: got %q, want %q", got, want)
 	}
 	edit := row("replace_in_file", `{"path":"a.go"}`, "completed", `{"path":"a.go","bytes_written":9,"diff":"--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+new\n"}`)
 	u.want("edit row", edit, "-old", "+new")
@@ -110,7 +117,10 @@ func TestToolRows(t *testing.T) {
 	for i := 0; i < 50; i++ {
 		fmt.Fprintf(&noisy, "out %d\n", i)
 	}
-	run := row("execute_command", `{"command":"go"}`, "completed", noisy.String())
+	if quiet := row("execute_command", `{"command":"go"}`, "completed", noisy.String()); quiet != "✓ Run go" {
+		t.Errorf("a command that worked needs one line: %q", quiet)
+	}
+	run := row("execute_command", `{"command":"go"}`, "failed", noisy.String())
 	u.want("long output", run, "47 more lines", "out 49")
 	u.reject("long output", run, "out 40")
 }

@@ -17,6 +17,10 @@ type Styles struct {
 	Text           lipgloss.Style
 	Muted          lipgloss.Style
 	Dim            lipgloss.Style
+	Faint          lipgloss.Style
+	QuietAdded     lipgloss.Style
+	QuietRemoved   lipgloss.Style
+	QuietAccent    lipgloss.Style
 	Accent         lipgloss.Style
 	Assistant      lipgloss.Style
 	User           lipgloss.Style
@@ -51,6 +55,10 @@ func NewStyles() Styles {
 		Text:           base,
 		Muted:          base.Foreground(design.Secondary),
 		Dim:            base.Foreground(design.Dim),
+		Faint:          base.Foreground(design.Faint),
+		QuietAdded:     base.Foreground(design.QuietAdded),
+		QuietRemoved:   base.Foreground(design.QuietRemoved),
+		QuietAccent:    base.Foreground(design.QuietAccent),
 		Accent:         base.Bold(true).Foreground(design.Accent),
 		Assistant:      base.Foreground(design.Assistant),
 		User:           base.Bold(true).Foreground(design.User),

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -75,7 +76,7 @@ func TestEntriesAppearOnceAndInOrder(t *testing.T) {
 	u.event(api.EventAssistantMessage, api.CompletedMessage{Role: "assistant", Content: "All good."})
 	u.event(api.EventRunEnd, api.Run{RunID: "run", Status: "completed"})
 	last := -1
-	for _, part := range []string{"❯ check the code", "✻ Thought", "● I'll read two files.", "✓ Read a.go\n✓ Read b.go", "● All good."} {
+	for _, part := range []string{"❯ check the code", "● I'll read two files.", "✓ Read 2 files · a.go, b.go", "● All good."} {
 		at := strings.Index(u.chat(), part)
 		if strings.Count(u.chat(), part) != 1 || at < last {
 			t.Fatalf("%q is missing, repeated, or out of order:\n%s", part, u.chat())
@@ -134,11 +135,10 @@ func TestReadingOlderMessagesHoldsStillUntilYouReturn(t *testing.T) {
 		t.Fatal("opening a long chat should not render all of it")
 	}
 	u.key("pgup")
-	before := u.rows()[:u.m.feedRows]
+	before := u.rows()[u.chatTop()]
 	u.startRun()
 	u.text("new output")
-	after := u.rows()
-	if after[0] != before[0] || strings.Contains(u.view(), "new output") {
+	if u.rows()[u.chatTop()] != before || strings.Contains(u.view(), "new output") {
 		t.Fatalf("new output moved the page being read:\n%s", u.view())
 	}
 	u.want("screen", u.view(), "more line")
@@ -169,13 +169,13 @@ func TestDraggingCopiesWhatIsSelected(t *testing.T) {
 	u := newUITest(t, 100, 30)
 	u.m.appendEntry(entryAssistant, "first 你好 line\n\nsecond line")
 	u.send(nil)
-	left := u.m.gutter()
-	u.send(tea.MouseClickMsg{X: left + 2, Y: 0, Button: tea.MouseLeft}, tea.MouseMotionMsg{X: left + 8, Y: 2, Button: tea.MouseLeft})
+	left, top := u.m.gutter(), u.chatTop()
+	u.send(tea.MouseClickMsg{X: left + 2, Y: top, Button: tea.MouseLeft}, tea.MouseMotionMsg{X: left + 8, Y: top + 2, Button: tea.MouseLeft})
 	if got, want := u.m.selectedText(), "first 你好 line\n\n  second"; got != want {
 		t.Fatalf("selected %q, want %q", got, want)
 	}
 	// The command writes the real clipboard, so it is not run here.
-	m, cmd := u.m.update(tea.MouseReleaseMsg{X: left + 8, Y: 2, Button: tea.MouseLeft})
+	m, cmd := u.m.update(tea.MouseReleaseMsg{X: left + 8, Y: top + 2, Button: tea.MouseLeft})
 	if u.m = m; cmd == nil {
 		t.Fatal("releasing the button did not copy")
 	}
@@ -186,30 +186,38 @@ func TestDraggingCopiesWhatIsSelected(t *testing.T) {
 	}
 }
 
+func (u *uiTest) click(text string) {
+	u.Helper()
+	for y, row := range u.rows() {
+		if strings.Contains(row, text) {
+			u.send(tea.MouseClickMsg{X: 10, Y: y, Button: tea.MouseLeft}, tea.MouseReleaseMsg{X: 10, Y: y, Button: tea.MouseLeft})
+			return
+		}
+	}
+	u.Fatalf("%q is not on screen:\n%s", text, u.view())
+}
+
 func TestClickingAStepShowsItsOutput(t *testing.T) {
-	u := newUITest(t, 100, 30)
+	u := newUITest(t, 100, 40)
 	u.m.appendEntry(entryUser, "look")
 	for _, name := range []string{"one", "two"} {
 		entry := newToolEntry("glob", name, `{"pattern":"`+name+`"}`)
-		finishTool(&entry, "completed", "1 file\n\n"+name+".go")
+		finishTool(&entry, "completed", "1 files match "+name+"\n\nfiles:\n"+name+".go")
 		u.m.addEntry(entry)
 	}
+	u.m.appendEntry(entryAssistant, "Found both.")
 	u.send(nil)
-	click := func(text string) {
-		for y, row := range u.rows() {
-			if strings.Contains(row, text) {
-				u.send(tea.MouseClickMsg{X: 10, Y: y, Button: tea.MouseLeft}, tea.MouseReleaseMsg{X: 10, Y: y, Button: tea.MouseLeft})
-				return
-			}
-		}
-		t.Fatalf("%q is not on screen", text)
-	}
-	compact := u.chat()
-	click(`Search "one"`)
-	u.want("chat", u.chat(), "one.go")
-	u.reject("chat", u.chat(), "two.go")
-	click(`Search "one"`)
-	if u.chat() != compact {
+	folded := u.chat()
+	u.want("chat", folded, `✓ Searched 2 times · "one", "two"`)
+	u.click("Searched 2 times")
+	u.want("opened step", u.chat(), `✓ Search "one"`, `✓ Search "two"`, "Found both.")
+	u.reject("opened step", u.chat(), "one.go")
+	u.click(`Search "one"`)
+	u.want("opened row", u.chat(), "one.go")
+	u.reject("opened row", u.chat(), "two.go")
+	u.click(`Search "one"`)
+	u.click("Searched 2 times")
+	if u.chat() != folded {
 		t.Fatalf("closing the step changed the chat:\n%s", u.chat())
 	}
 }
@@ -303,5 +311,27 @@ func TestEscapeSequencesNeverLeakIntoText(t *testing.T) {
 	}
 	if long := strings.Repeat("word ", 5000); cleanText(long) != long {
 		t.Error("conversation text must not be truncated")
+	}
+}
+
+func TestOpeningASingleLookShowsItOnce(t *testing.T) {
+	u := newUITest(t, 100, 30)
+	u.m.entries = []transcriptEntry{
+		{kind: entryUser, content: "how many files?"},
+		{kind: entryThought, content: "I should count them.", duration: 2 * time.Second},
+		{kind: entryTool, tool: "glob", arguments: `{"pattern":"**/*"}`, toolStatus: "completed", summary: "692 files", details: "692 files match **/*\nby_type: .go 274"},
+		{kind: entryThought},
+		{kind: entryAssistant, content: "692 files."},
+	}
+	for _, opened := range []bool{false, true} {
+		u.m.entries[1].opened = opened
+		var rows []string
+		for _, line := range u.m.stepLines(1, 4) {
+			rows = append(rows, ansi.Strip(line.text))
+		}
+		text := strings.Join(rows, "\n")
+		if strings.Count(text, "Search") != 1 || strings.Contains(text, "by_type") != opened || strings.Count(text, "Thought") != map[bool]int{true: 1}[opened] {
+			t.Fatalf("opened=%t:\n%s", opened, text)
+		}
 	}
 }

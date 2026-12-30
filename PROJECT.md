@@ -37,11 +37,14 @@ one-shot CLI -> app.AgentAPI -------------------------------┤
 | `internal/tools` | Tool registry, descriptors, policy, approvals, execution, and activity |
 | `internal/tools/filesystem` | Path locks, read hashes, CAS mutations, atomic writes, rewind checkpoints, and the `grep` and `glob` search tools |
 | `internal/tools/web` | DuckDuckGo search (`web_search`) and HTML article extraction (`web_fetch`) with SSRF and NAT64 protection |
+| `internal/tools/browser` | `browser_open`, `browser_read`, and `browser_act`: consent, public-address checks, and matching an approved click against the page |
+| `internal/browser` | Optional Obscura browser: the user's choice, per-system download and verification, upgrades, removal, and one browser process per chat |
+| `internal/mcp` | Minimal Model Context Protocol client for a child process over stdio |
 | `internal/security` | Persistent workspace trust store, restricted mode gating, and startup interactive trust dialog |
 | `internal/hostexec` | Shell parsing, the allowlist-based read-only command validator, shell quoting, and command word splitting |
 | `internal/parser` | Turn progress, `<status>` tag extraction, and structured model response parsing |
 | `internal/capabilities` | Plan guards, observation reuse, and repeat-call feedback |
-| `internal/selfupdate` | `supremo update`: latest-release lookup, checksum verification, and in-place binary replacement |
+| `internal/selfupdate` | `supremo update`: latest-release lookup and checksum lists (shared with `internal/browser`), verification, and in-place binary replacement |
 | `internal/ui` | Bubble Tea frontend state, API intents, the scrolling conversation pane, rendering, and local terminal actions |
 | `internal/ui/components`, `internal/ui/selectors` | Shared building blocks: menu rows, cards, text inputs, line fitting, and the one searchable picker behind chats, providers, and models |
 
@@ -51,7 +54,7 @@ one-shot CLI -> app.AgentAPI -------------------------------┤
 | --- | --- |
 | Start the TUI | `cmd/supremo` verifies workspace trust via `security.TrustStore`, prompts if untrusted, starts `backend.Service`, opens a session, and passes `api.Client` to `ui.New` |
 | Untrusted workspace | In restricted mode, repository instruction loading (`SUPREMO.md`/`AGENTS.md`) is gated and tool permissions are restricted until trust is granted via `/trust allow` |
-| Show the conversation | The TUI fills the alternate screen: a scrolling conversation above a fixed composer. Each settled entry is rendered once, and only as far back as the reader scrolls, so a frame costs the same in a long chat. One layout (`Model.screen`) positions drawing, the cursor, and mouse clicks |
+| Show the conversation | The TUI fills the alternate screen: a fixed top bar, a scrolling conversation, and a fixed composer. One clock, the spinner tick, drives every animation and stops when nothing moves. A run of reads, searches, and thoughts folds into one line (`steps.go`). Answers and the user's words use full colour; actions, looking around, and thoughts use quieter shades, in that order (`toolShade`). Each settled entry is rendered once, and only as far back as the reader scrolls, so a frame costs the same in a long chat. One layout (`Model.screen`) positions drawing, the cursor, and mouse clicks |
 | Switch chats | `--continue`, `--resume [id]`, `/resume`, `/new`, and deleting the open chat all go through one path that closes the old event stream and subscribes the new chat |
 | Submit a prompt | The backend stores an idempotent queued run; the session worker records run start/end around `RuntimeManager.Run` |
 | Build a provider request | The agent asks `context.Compiler` to prepare a request, freezes and hashes the exact envelope, resolves pressure, commits the manifest, records the prompt artifact, then calls the provider |

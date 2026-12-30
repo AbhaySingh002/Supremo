@@ -31,6 +31,7 @@ type Config struct {
 // Guard detects consecutive identical ToolCalls and emits advisory NextStep reminders.
 type Guard struct {
 	chain               *RepeatChain
+	paging              *RepeatChain // the same search with only its page changed
 	thresholds          []int
 	include             []string
 	exclude             []string
@@ -118,12 +119,48 @@ func (g *Guard) Observe(call models.ToolCall) *models.Message {
 		reminder := g.buildReminder(call, g.chain.Count)
 		return &reminder
 	}
-	return nil
+	return g.observePaging(call)
+}
+
+// pagingThresholds are the consecutive pages of one search after which the
+// model is asked whether it needs the rest.
+var pagingThresholds = []int{2, 5}
+
+func (g *Guard) observePaging(call models.ToolCall) *models.Message {
+	key, ok := searchFingerprint(call)
+	if !ok {
+		g.paging = nil
+		return nil
+	}
+	if g.paging == nil || g.paging.Key != key {
+		g.paging = &RepeatChain{Key: key}
+	}
+	g.paging.Count++
+	if !slices.Contains(pagingThresholds, g.paging.Count) {
+		return nil
+	}
+	return &models.Message{Role: models.RoleUser, Content: fmt.Sprintf(
+		"You have fetched %d pages of the same search. Its first line already states the complete total, so do not page to count or to confirm. "+
+			"If you have what the request needs, answer now; if you are looking for something specific, narrow the pattern or path instead.", g.paging.Count)}
+}
+
+// searchFingerprint identifies a search apart from the page it asks for.
+func searchFingerprint(call models.ToolCall) (string, bool) {
+	if call.Name != "grep" && call.Name != "glob" {
+		return "", false
+	}
+	var arguments map[string]any
+	if json.Unmarshal([]byte(CanonicalJSON(call.Arguments)), &arguments) != nil {
+		return "", false
+	}
+	delete(arguments, "offset")
+	delete(arguments, "limit")
+	return call.Name + ":" + CanonicalJSON(arguments), true
 }
 
 func (g *Guard) Reset() {
 	if g != nil {
-		g.chain = nil
+		g.chain, g.paging = nil, nil
 	}
 }
 

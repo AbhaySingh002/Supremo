@@ -116,7 +116,22 @@ func (cb *RealContextBuilder) Prepare(ctx context.Context, request ContextReques
 		// compaction and keeps long tasks on track without touching System.
 		prompt.Reminder = strings.TrimSpace(prompt.Reminder + "\n\n" + checklist)
 	}
+	if check := stepCheck(request.Step); check != "" && request.Profile == protocol.Execution {
+		prompt.Reminder = strings.TrimSpace(prompt.Reminder + "\n\n" + check)
+	}
 	return &PreparedContext{Prompt: prompt, commit: func(ctx context.Context) error { return cb.compiler.Commit(ctx, prepared) }}, nil
+}
+
+// stepCheck asks a long-running request, now and then, whether it is still
+// moving. It rides in the per-step reminder, so it costs no cached prefix and
+// never accumulates in the history.
+func stepCheck(step int) string {
+	const first, every = 10, 5
+	if step < first || (step-first)%every != 0 {
+		return ""
+	}
+	return fmt.Sprintf("Step %d of this request. If what you have already settles it, finish now. "+
+		"Otherwise continue with the one action that moves it forward most, and drop side work the user did not ask for.", step)
 }
 
 func (cb *RealContextBuilder) RecordObjective(ctx context.Context, sessionID, taskID, objective string) error {

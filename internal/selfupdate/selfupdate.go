@@ -57,7 +57,7 @@ type Result struct {
 }
 
 // Available reports whether Latest is newer than Current.
-func (r Result) Available() bool { return newer(r.Latest, r.Current) }
+func (r Result) Available() bool { return Newer(r.Latest, r.Current) }
 
 // Run resolves the latest release and, unless checkOnly is set, installs it
 // over u.Executable.
@@ -112,15 +112,19 @@ func (u Updater) Run(ctx context.Context, checkOnly bool) (Result, error) {
 	return result, nil
 }
 
-// latest reads the tag that github.com/<repo>/releases/latest redirects to.
-// Unlike api.github.com this is not rate limited, and unlike VERSION on main
-// it only names releases whose assets are already published.
 func (u Updater) latest(ctx context.Context) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, u.Repository+"/releases/latest", nil)
+	return LatestTag(ctx, u.client(), u.Repository)
+}
+
+// LatestTag reads the tag that github.com/<repo>/releases/latest redirects to.
+// Unlike api.github.com this is not rate limited, and unlike a version file in
+// the repository it only names releases whose assets are already published.
+func LatestTag(ctx context.Context, base *http.Client, repository string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, repository+"/releases/latest", nil)
 	if err != nil {
 		return "", err
 	}
-	client := *u.client()
+	client := *base
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
@@ -256,19 +260,25 @@ func assetName(goos, goarch string) (asset, binary string, err error) {
 }
 
 func verifyChecksum(archive, sums []byte, asset string) error {
+	want, err := FindChecksum(sums, asset)
+	if err != nil {
+		return err
+	}
+	if digest := sha256.Sum256(archive); !strings.EqualFold(want, hex.EncodeToString(digest[:])) {
+		return fmt.Errorf("checksum mismatch for %s; download rejected", asset)
+	}
+	return nil
+}
+
+// FindChecksum returns the SHA-256 that a sha256sum-style list gives asset.
+func FindChecksum(sums []byte, asset string) (string, error) {
 	scanner := bufio.NewScanner(bytes.NewReader(sums))
 	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) != 2 || strings.TrimPrefix(fields[1], "*") != asset {
-			continue
+		if fields := strings.Fields(scanner.Text()); len(fields) == 2 && strings.TrimPrefix(fields[1], "*") == asset {
+			return fields[0], nil
 		}
-		digest := sha256.Sum256(archive)
-		if !strings.EqualFold(fields[0], hex.EncodeToString(digest[:])) {
-			return fmt.Errorf("checksum mismatch for %s; download rejected", asset)
-		}
-		return nil
 	}
-	return fmt.Errorf("checksums.txt has no entry for %s", asset)
+	return "", fmt.Errorf("the checksum list has no entry for %s", asset)
 }
 
 func extract(archive []byte, asset, binary string) ([]byte, error) {
@@ -321,8 +331,8 @@ func readLimited(r io.Reader, name string) ([]byte, error) {
 	return data, nil
 }
 
-// newer reports whether tag a is a higher release than tag b.
-func newer(a, b string) bool {
+// Newer reports whether tag a is a higher release than tag b.
+func Newer(a, b string) bool {
 	pa, pb := releaseTag.FindStringSubmatch(a), releaseTag.FindStringSubmatch(b)
 	if pa == nil || pb == nil {
 		return false

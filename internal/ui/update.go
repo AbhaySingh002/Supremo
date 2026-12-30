@@ -66,6 +66,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // refresh fits the conversation pane to the space the rest of the screen
 // leaves it.
 func (m *Model) refresh() {
+	m.refreshBrain(false)
 	if m.modal() {
 		return
 	}
@@ -139,11 +140,17 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 
 	case sessionsLoadedMsg, sessionDeletedMsg, sideAnswerMsg, kryptonResultMsg, workspaceDiffLoadedMsg, diffRenderedMsg, artifactLoadedMsg:
 		return m.updateDialogResult(msg)
+	case browserStatusMsg, browserProgressMsg, browserDoneMsg:
+		return m.updateBrowser(msg)
 	case plan.PlanDecisionCompletedMsg:
 		answers, _ := json.Marshal(answersFromMap(msg.Answers))
 		interactionID := m.pendingInteraction
-		focus := m.closeSurface()
-		return m, tea.Batch(focus, respondInteractionCmd(m.ctx, m.client, api.RespondInteractionRequest{SessionID: m.session.ID, InteractionID: interactionID, Answers: answers}))
+		cmds := []tea.Cmd{m.closeSurface(), respondInteractionCmd(m.ctx, m.client, api.RespondInteractionRequest{SessionID: m.session.ID, InteractionID: interactionID, Answers: answers})}
+		if strings.HasPrefix(msg.Answers[browserQuestion], "Yes") {
+			m.browserSetup = true
+			cmds = append(cmds, pollBrowserCmd(m.ctx, m.client))
+		}
+		return m, tea.Batch(cmds...)
 	case plan.PlanDecisionCancelledMsg:
 		focus := m.closeSurface()
 		if m.active == nil {
@@ -191,6 +198,7 @@ func (m Model) updatePaste(msg tea.PasteMsg) (Model, tea.Cmd) {
 
 func (m Model) updateSpinner(msg spinner.TickMsg) (Model, tea.Cmd) {
 	m.spinnerTicking = false
+	m.refreshBrain(true)
 	if !m.busy() {
 		return m, nil
 	}
@@ -199,9 +207,9 @@ func (m Model) updateSpinner(msg spinner.TickMsg) (Model, tea.Cmd) {
 	// A nil command means the spinner dropped a stale tick; its own loop is
 	// still running, so do not start a second one.
 	m.spinnerTicking = true
-	// Running tools and an open thought show the spinner or a clock.
+	// Running tools and an open thought show the working icon.
 	for _, entry := range m.entries[min(m.settled, len(m.entries)):] {
-		if entry.kind == entryTool && entry.toolStatus == "running" {
+		if entry.kind == entryTool && entry.toolStatus == "running" || entry.kind == entryThought && entry.streaming {
 			m.dirty = true
 		}
 	}
@@ -282,6 +290,8 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m, cmd
 	case surfaceSideQuestion, surfaceKrypton:
 		return m.updateOverlayKey(msg)
+	case surfaceBrowser:
+		return m.updateBrowserKey(msg)
 	case surfaceHelp:
 		if keyIs(msg, "esc", "f1", "q") {
 			return m, m.closeSurface()
@@ -305,6 +315,21 @@ func (m *Model) toggleDetail() tea.Cmd {
 	return m.loadMissingDetails(m.entries...)
 }
 
+// toggleCommands opens the list of every command, or closes it again.
+func (m *Model) toggleCommands() tea.Cmd {
+	switch value := m.input.Value(); {
+	case m.paletteOpen:
+		if m.paletteOpen = false; value == "/" {
+			m.resetComposer()
+		}
+		return nil
+	case value != "" && value != "/":
+		m.hint = "Send or clear the prompt first, then press ctrl+p."
+		return nil
+	}
+	return tea.Batch(m.setPrompt("/"), m.updatePalette())
+}
+
 func (m Model) updateComposerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	empty := m.input.Value() == ""
 	switch {
@@ -324,6 +349,8 @@ func (m Model) updateComposerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m, m.toggleDetail()
 	case key.Matches(msg, m.keys.Composer.Redraw):
 		return m, tea.ClearScreen
+	case key.Matches(msg, m.keys.Composer.Commands):
+		return m, m.toggleCommands()
 	case key.Matches(msg, m.keys.Composer.Plans) && !m.paletteOpen && !m.mentionOpen:
 		return m, setPlanModeCmd(m.ctx, m.client, m.session, !m.session.PlanModeActive())
 	case key.Matches(msg, m.keys.Composer.ToggleMode):
@@ -600,6 +627,9 @@ func (m *Model) localCommand(input string) (bool, tea.Cmd) {
 	case input == "/copy":
 		m.resetComposer()
 		return true, m.copyLastAssistantResponse()
+	case input == "/browser":
+		m.resetComposer()
+		return true, m.openBrowser()
 	case input == "/diff":
 		m.resetComposer()
 		return true, loadWorkspaceDiffCmd(m.ctx, m.client)

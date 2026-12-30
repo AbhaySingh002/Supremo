@@ -2,6 +2,7 @@ package ui
 
 import (
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -13,24 +14,29 @@ import (
 // screenLayout is where the parts of the screen sit. Drawing, scrolling, the
 // cursor, and mouse clicks all use it, so they cannot disagree.
 type screenLayout struct {
-	feedRows    int      // height of the conversation, which starts at row 0
+	top         []string // the bar above the conversation
+	feedRows    int      // height of the conversation, or of the dialog over it
 	bottom      []string // everything below it
 	composerTop int      // screen row of the first prompt row, or -1
 	modal       bool     // a dialog has replaced the whole screen
 }
 
 func (m Model) screen() screenLayout {
+	top := m.topRows()
 	if m.modal() {
-		return screenLayout{feedRows: m.height, composerTop: -1, modal: true}
+		return screenLayout{top: top, feedRows: m.height - len(top), composerTop: -1, modal: true}
 	}
 	bottom, composerTop := m.bottomRows()
+	if len(top)+len(bottom) >= m.height {
+		top = nil
+	}
 	if clipped := len(bottom) - m.height; clipped > 0 {
 		bottom = bottom[clipped:]
 		composerTop = max(-1, composerTop-clipped)
 	}
-	layout := screenLayout{feedRows: m.height - len(bottom), bottom: bottom, composerTop: -1}
+	layout := screenLayout{top: top, feedRows: m.height - len(top) - len(bottom), bottom: bottom, composerTop: -1}
 	if composerTop >= 0 {
-		layout.composerTop = layout.feedRows + composerTop
+		layout.composerTop = len(top) + layout.feedRows + composerTop
 	}
 	return layout
 }
@@ -53,8 +59,8 @@ func (m Model) View() tea.View {
 	case m.surface == surfaceDiff:
 		rows = strings.Split(m.diffView(), "\n")
 	case screen.modal:
-		rows = strings.Split(lipgloss.Place(m.textWidth(), m.height, lipgloss.Center, lipgloss.Center, m.dialogView()), "\n")
-	case len(m.entries) == 0 && m.active == nil:
+		rows = strings.Split(lipgloss.Place(m.textWidth(), screen.feedRows, lipgloss.Center, lipgloss.Center, m.dialogView()), "\n")
+	case m.atHome():
 		rows = strings.Split(lipgloss.Place(m.textWidth(), screen.feedRows, lipgloss.Center, lipgloss.Center, m.homeView(screen.feedRows)), "\n")
 	default:
 		rows = m.feedView(screen.feedRows)
@@ -62,7 +68,7 @@ func (m Model) View() tea.View {
 	if len(rows) > screen.feedRows {
 		rows = rows[:screen.feedRows]
 	}
-	rows = append(rows, screen.bottom...)
+	rows = append(append(append([]string(nil), screen.top...), rows...), screen.bottom...)
 	if margin := strings.Repeat(" ", m.gutter()); margin != "" {
 		for i, row := range rows {
 			if row != "" {
@@ -96,55 +102,6 @@ func (m Model) windowTitle() string {
 		title += " · " + name
 	}
 	return title
-}
-
-// wordmark greets an empty chat.
-var wordmark = strings.Join([]string{
-	"█▀▀ █ █ █▀█ █▀▄ █▀▀ █▄█ █▀█",
-	"▀▀█ █ █ █▀▀ █▀▄ █▀▀ █ █ █ █",
-	"▀▀▀ ▀▀▀ ▀   ▀ ▀ ▀▀▀ ▀ ▀ ▀▀▀",
-}, "\n")
-
-// homeView fills the pane until the chat has its first message.
-func (m Model) homeView(height int) string {
-	title := m.styles.Title.Render("Supremo")
-	if !m.styles.Ascii && m.textWidth() >= lipgloss.Width(wordmark) {
-		title = m.styles.Accent.Render(wordmark)
-	}
-	about := m.modelLabel()
-	if m.version != "" && m.version != "dev" {
-		about = m.version + " · " + about
-	}
-	place := shortenPath(m.workspace)
-	if summary := workspaceSummary(m.workspaceInfo); summary != "" {
-		place += " · " + summary
-	}
-	blocks := []string{title, m.styles.Muted.Render(about) + "\n" + m.styles.Muted.Render(place)}
-	switch {
-	case m.provider == "":
-		blocks = append(blocks, m.styles.Muted.Render("Connecting…"))
-	case !m.credentialReady:
-		blocks = append(blocks, m.styles.Warning.Render("No API key yet")+m.styles.Muted.Render(" · /auth adds one, /provider picks a provider"))
-	case !m.trusted:
-		blocks = append(blocks, m.styles.Warning.Render("Restricted mode")+m.styles.Muted.Render(" · read-only until you run /trust allow"))
-	}
-	tips := make([]string, 0, 4)
-	for _, tip := range [][2]string{{"/", "commands"}, {"@", "add a file"}, {"!", "run a shell command"}, {"/resume", "earlier chats"}} {
-		tips = append(tips, m.styles.Title.Width(10).Render(tip[0])+m.styles.Muted.Width(20).Render(tip[1]))
-	}
-	blocks = append(blocks, strings.Join(tips, "\n"))
-	// A short window keeps the start and drops the tips first.
-	for len(blocks) > 1 && lipgloss.Height(strings.Join(blocks, "\n\n")) > height {
-		blocks = blocks[:len(blocks)-1]
-	}
-	for i, block := range blocks {
-		lines := strings.Split(block, "\n")
-		for j, line := range lines {
-			lines[j] = components.Truncate(line, m.textWidth())
-		}
-		blocks[i] = strings.Join(lines, "\n") + strings.Repeat("\n", min(1, len(blocks)-1-i))
-	}
-	return lipgloss.JoinVertical(lipgloss.Center, blocks...)
 }
 
 // bottomRows draws everything below the conversation: the run status, and the
@@ -222,7 +179,12 @@ func (m Model) activityView() string {
 		if !m.cancelling {
 			notes = append(notes, "esc to interrupt")
 		}
-		left := m.styles.Accent.Render(m.spinner.View()) + " " + m.styles.Accent.Render(label+m.styles.Glyph("…", "..."))
+		label += m.styles.Glyph("…", "...")
+		text := m.styles.Muted.Render(label)
+		if !m.brain.still && !m.styles.Ascii {
+			text = components.Shimmer(label, m.styles.Muted, m.styles.Title, time.Since(m.active.started).Seconds())
+		}
+		left := m.styles.Accent.Render(m.spinner.View()) + " " + text
 		lines = append(lines, left+m.styles.Muted.Render(" ("+strings.Join(notes, " · ")+")"))
 	}
 	if todos := m.renderTodos(m.todos); todos != "" {
@@ -288,6 +250,8 @@ func (m Model) dialogView() string {
 	case surfaceKrypton:
 		return card(m.styles.Modal, m.styles.Error.Render("Remove Supremo state"),
 			"This clears your current session memory and scratchpad.", m.overlayInput.View(), m.styles.Muted.Render("enter confirm · esc cancel"))
+	case surfaceBrowser:
+		return card(m.styles.Overlay, "", m.browserView(min(width, 80)-m.styles.Overlay.GetHorizontalFrameSize()))
 	case surfaceHelp:
 		return card(m.styles.Overlay, m.styles.Title.Render("Shortcuts"), m.helpText())
 	}
@@ -310,10 +274,17 @@ func (m Model) composerPrompt() string {
 
 func (m Model) composerPromptWidth() int { return ansi.StringWidth(m.composerPrompt()) + 1 }
 
+func (m Model) placeholder() string {
+	if m.active != nil && !m.planDraft {
+		return "Add a message, it will be queued"
+	}
+	return m.input.Placeholder
+}
+
 // composerRowsView draws the visible rows of the prompt being edited.
 func (m Model) composerRowsView() string {
 	if m.input.Value() == "" {
-		return m.composerPrompt() + " " + m.styles.Muted.Render(components.Truncate(m.input.Placeholder, m.composerWidth()-m.composerPromptWidth()))
+		return m.composerPrompt() + " " + m.styles.Muted.Render(components.Truncate(m.placeholder(), m.composerWidth()-m.composerPromptWidth()))
 	}
 	layout := m.composerLayout()
 	var rows []string

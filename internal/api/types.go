@@ -49,6 +49,43 @@ type Client interface {
 	WaitAgent(context.Context, AgentControlRequest) (Run, error)
 	InterruptAgent(context.Context, AgentControlRequest) error
 	Subscribe(context.Context, SubscribeRequest) (EventStream, error)
+
+	BrowserStatus(context.Context, BrowserStatusRequest) (Browser, error)
+	ConfigureBrowser(context.Context, ConfigureBrowserRequest) (Browser, error)
+}
+
+// Browser describes the optional web browser and any setup in progress.
+type Browser struct {
+	Choice    string `json:"choice,omitempty"` // "on", "off", or empty while undecided
+	Version   string `json:"version,omitempty"`
+	Installed bool   `json:"installed"`
+	Managed   bool   `json:"managed"` // downloaded by Supremo, so it can be removed
+	Supported bool   `json:"supported"`
+	Latest    string `json:"latest,omitempty"`
+	Size      int64  `json:"size,omitempty"` // bytes to download for Latest
+	Upgrade   bool   `json:"upgrade,omitempty"`
+	Phase     string `json:"phase,omitempty"` // set while a setup is running
+	Done      int64  `json:"done,omitempty"`
+	Total     int64  `json:"total,omitempty"`
+}
+
+// BrowserStatusRequest asks for the browser's state. CheckLatest also looks up
+// the newest release, which needs the network.
+type BrowserStatusRequest struct {
+	CheckLatest bool `json:"check_latest,omitempty"`
+}
+
+// Browser actions. BrowserInstall also upgrades. It returns once the browser
+// is ready; BrowserStatus reports the progress meanwhile.
+const (
+	BrowserInstall = "install"
+	BrowserUse     = "use"
+	BrowserOff     = "off"
+	BrowserRemove  = "remove"
+)
+
+type ConfigureBrowserRequest struct {
+	Action string `json:"action"`
 }
 
 // EventStream is the common shape used by the in-process subscription and an

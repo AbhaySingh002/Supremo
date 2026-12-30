@@ -61,3 +61,22 @@ func TestTemplatesCarryNoToolNames(t *testing.T) {
 		}
 	}
 }
+
+// Orders to narrate every step, and to keep going by default, made the model
+// spend steps and tokens on work nobody asked for.
+func TestPromptAsksForTheCheapestReliablePath(t *testing.T) {
+	compiled, err := Compile(protocol.Execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, required := range []string{"cheapest path", "already reported is final", "Stay on the task", "Finish when the outcome is reached", "Lead with the answer"} {
+		if !strings.Contains(compiled.Control, required) {
+			t.Errorf("prompt is missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"always output exactly one", "comprehensive final answer"} {
+		if strings.Contains(compiled.Control, forbidden) {
+			t.Errorf("prompt still demands %q", forbidden)
+		}
+	}
+}

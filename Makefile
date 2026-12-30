@@ -18,19 +18,19 @@ VERSION ?= dev
 all: build
 
 build:
-	go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BINARY) cmd/supremo/main.go
+	go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BINARY) ./cmd/supremo
 
 dev:
-	go build -tags debug -trimpath -ldflags "-X main.version=$(VERSION)" -o $(BINARY) cmd/supremo/main.go
+	go build -tags debug -trimpath -ldflags "-X main.version=$(VERSION)" -o $(BINARY) ./cmd/supremo
 
 release:
-	go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BINARY) cmd/supremo/main.go
+	go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BINARY) ./cmd/supremo
 
 run:
-	go run cmd/supremo/main.go
+	go run ./cmd/supremo
 
 run-dev:
-	go run -tags debug cmd/supremo/main.go --debug
+	go run -tags debug ./cmd/supremo --debug
 
 test:
 	go test -v ./...

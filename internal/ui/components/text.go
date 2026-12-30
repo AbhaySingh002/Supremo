@@ -77,3 +77,14 @@ func TrimLines(text string) string {
 
 // Width is the number of terminal cells one line occupies.
 func Width(value string) int { return ansi.StringWidth(value) }
+
+// Join joins the parts that hold text.
+func Join(separator string, parts ...string) string {
+	var filled []string
+	for _, part := range parts {
+		if ansi.Strip(part) != "" {
+			filled = append(filled, part)
+		}
+	}
+	return strings.Join(filled, separator)
+}
