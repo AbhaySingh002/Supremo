@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +10,6 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/AbhaySingh002/supremo/internal/api"
 	"github.com/AbhaySingh002/supremo/internal/ui/composer"
 	"github.com/AbhaySingh002/supremo/internal/ui/rendering"
 )
@@ -41,7 +39,7 @@ func TestMentionMenuFiltersTraversesAndSelects(t *testing.T) {
 	if !ok || selected.Path != "src/controllers/UserController.ts" {
 		t.Fatalf("fuzzy selection = %#v", selected)
 	}
-	if !model.selectMention() || model.mentionOpen || model.input.Value() != "Explain @src/controllers/UserController.ts " {
+	if !selectMention(&model) || model.mentionOpen || model.input.Value() != "Explain @src/controllers/UserController.ts " {
 		t.Fatalf("selection value=%q open=%t", model.input.Value(), model.mentionOpen)
 	}
 
@@ -50,7 +48,7 @@ func TestMentionMenuFiltersTraversesAndSelects(t *testing.T) {
 	if !ok || selected.Path != "src/components" || selected.Label != "components" {
 		t.Fatalf("folder traversal selection = %#v", selected)
 	}
-	if !model.selectMention() || !model.mentionOpen || model.input.Value() != "Review @src/components/" {
+	if !selectMention(&model) || !model.mentionOpen || model.input.Value() != "Review @src/components/" {
 		t.Fatalf("folder drilldown value=%q open=%t", model.input.Value(), model.mentionOpen)
 	}
 	if selected, ok = model.mentionMenu.SelectedItem().(composer.MentionItem); !ok || selected.Path != "src/components/Button.ts" {
@@ -62,7 +60,7 @@ func TestMentionMenuFiltersTraversesAndSelects(t *testing.T) {
 	if !ok || selected.Path != "src/controllers/UserController.ts" {
 		t.Fatalf("quoted directory query selection = %#v", selected)
 	}
-	if !model.selectMention() || model.mentionOpen || model.input.Value() != `Review @src/controllers/UserController.ts ` {
+	if !selectMention(&model) || model.mentionOpen || model.input.Value() != `Review @src/controllers/UserController.ts ` {
 		t.Fatalf("quoted selection value=%q open=%t", model.input.Value(), model.mentionOpen)
 	}
 }
@@ -88,14 +86,6 @@ func TestMentionMenuRenderingAndShortcuts(t *testing.T) {
 	if selected, ok := model.mentionMenu.SelectedItem().(composer.MentionItem); !ok || selected.Path != "src/main.go" {
 		t.Fatalf("prefix filter item = %#v", selected)
 	}
-
-	noColor := model
-	noColor.styles.Ascii = true
-	noColor.mentionMenu.SetDelegate(composer.NewMentionDelegate(noColor.styles.CommandItem, noColor.styles.Accent, noColor.styles.Accent, noColor.styles.Accent))
-	openMentionMenu(&noColor, "check @")
-	if view := noColor.mentionMenu.View(); strings.Contains(view, "\x1b]1337;") || !strings.Contains(ansi.Strip(view), "[D] src/") {
-		t.Fatalf("plain mention menu should use ASCII markers without graphics: %q", view)
-	}
 }
 
 func TestMentionKeyNavigationAndDismissal(t *testing.T) {
@@ -110,13 +100,13 @@ func TestMentionKeyNavigationAndDismissal(t *testing.T) {
 		}
 	}
 	model := newMentionTestModel(t, root)
-	updated, _ := model.Update(tea.KeyPressMsg{Code: '@', Text: "@"})
-	model = updated.(Model)
+	model.input.SetValue("@")
+	loadMentions(&model, model.updateMentionMenu())
 	if !model.mentionOpen || model.input.Value() != "@" {
 		t.Fatalf("typing @ should open completion: value=%q open=%t", model.input.Value(), model.mentionOpen)
 	}
 
-	updated, _ = model.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	updated, _ := model.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	model = updated.(Model)
 	if selected, ok := model.mentionMenu.SelectedItem().(composer.MentionItem); !ok || selected.Path != "src" {
 		t.Fatalf("down selection = %#v", selected)
@@ -129,13 +119,13 @@ func TestMentionKeyNavigationAndDismissal(t *testing.T) {
 	}
 
 	model.input.SetValue("check @d")
-	model.updateMentionMenu()
+	loadMentions(&model, model.updateMentionMenu())
 	if selected, ok := model.mentionMenu.SelectedItem().(composer.MentionItem); !ok || selected.Path != "docs" {
 		t.Fatalf("filtered selection = %#v", selected)
 	}
 
 	model.input.SetValue("@R")
-	model.updateMentionMenu()
+	loadMentions(&model, model.updateMentionMenu())
 	updated, _ = model.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	model = updated.(Model)
 	if model.mentionOpen || model.input.Value() != "@README.md " {
@@ -143,7 +133,7 @@ func TestMentionKeyNavigationAndDismissal(t *testing.T) {
 	}
 
 	model.input.SetValue("@")
-	model.updateMentionMenu()
+	loadMentions(&model, model.updateMentionMenu())
 	updated, _ = model.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 	model = updated.(Model)
 	if model.mentionOpen || model.input.Value() != "@ " {
@@ -151,7 +141,7 @@ func TestMentionKeyNavigationAndDismissal(t *testing.T) {
 	}
 
 	model.input.SetValue("@")
-	model.updateMentionMenu()
+	loadMentions(&model, model.updateMentionMenu())
 	updated, _ = model.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	model = updated.(Model)
 	if model.mentionOpen || model.input.Value() != "@" {
@@ -221,7 +211,7 @@ func TestMentionRendererStylesTokensAndKeepsMultilineCursorSafe(t *testing.T) {
 	active.layout()
 	active.input.SetValue("review @main")
 	active.input.CursorEnd()
-	if view := ansi.Strip(active.mentionComposerView()); !strings.Contains(view, "@main") || strings.Contains(view, "[F] main") {
+	if view := ansi.Strip(active.composerRowsView()); !strings.Contains(view, "@main") || strings.Contains(view, "[F] main") {
 		t.Fatalf("active mention should stay editable: %q", view)
 	}
 
@@ -230,7 +220,7 @@ func TestMentionRendererStylesTokensAndKeepsMultilineCursorSafe(t *testing.T) {
 	model.input.SetHeight(3)
 	model.input.SetValue("see @src/main.go done\nnext @ui/ done")
 	model.input.CursorEnd()
-	if view := model.mentionComposerView(); !strings.Contains(ansi.Strip(view), "[F] src/main.go") || !strings.Contains(ansi.Strip(view), "[D] ui/") {
+	if view := model.composerRowsView(); !strings.Contains(ansi.Strip(view), "[F] src/main.go") || !strings.Contains(ansi.Strip(view), "[D] ui/") {
 		t.Fatalf("multiline mention view = %q", view)
 	}
 	if model.input.Value() != "see @src/main.go done\nnext @ui/ done" {
@@ -252,7 +242,7 @@ func TestMentionRendererStylesTokensAndKeepsMultilineCursorSafe(t *testing.T) {
 	if _, after := composerMetrics(model.input); after != before+1 {
 		t.Fatalf("visual cursor row=%d, want %d", after, before+1)
 	}
-	entry := model.renderEntry(0, transcriptEntry{kind: entryUser, content: "Review @src/main.go and @ui/"})
+	entry := model.renderEntry(transcriptEntry{kind: entryUser, content: "Review @src/main.go and @ui/"}, false)
 	if got := ansi.Strip(entry); !strings.Contains(got, "[F] src/main.go") || !strings.Contains(got, "[D] ui/") {
 		t.Fatalf("user entry markers = %q", entry)
 	}
@@ -266,7 +256,7 @@ func TestComposerMultilineAndCursorVisibility(t *testing.T) {
 	// 1. Single line: cursor visible at end
 	model.input.SetValue("hello")
 	model.input.CursorEnd()
-	view := model.composerView()
+	view := model.composerRowsView()
 	if !strings.Contains(ansi.Strip(view), "hello") {
 		t.Fatalf("expected 'hello' in composerView, got %q", view)
 	}
@@ -275,7 +265,7 @@ func TestComposerMultilineAndCursorVisibility(t *testing.T) {
 	model.input.SetValue("first line\nsecond line")
 	model.input.CursorEnd()
 	model.resizeComposer()
-	view = model.composerView()
+	view = model.composerRowsView()
 	stripped := ansi.Strip(view)
 	if !strings.Contains(stripped, "first line") || !strings.Contains(stripped, "second line") {
 		t.Fatalf("expected both lines visible in multiline input, got %q", stripped)
@@ -285,7 +275,7 @@ func TestComposerMultilineAndCursorVisibility(t *testing.T) {
 	model.input.SetValue("review @src/main.go done")
 	model.input.CursorEnd()
 	model.resizeComposer()
-	view = model.composerView()
+	view = model.composerRowsView()
 	stripped = ansi.Strip(view)
 	if !strings.Contains(stripped, "[F] src/main.go") || !strings.Contains(stripped, "done") {
 		t.Fatalf("expected mention badge and text, got %q", stripped)
@@ -298,7 +288,7 @@ func TestComposerMarkdownRendering(t *testing.T) {
 	model.layout()
 
 	model.input.SetValue("check `code` and **bold** and *italic*")
-	view := model.composerView()
+	view := model.composerRowsView()
 	stripped := ansi.Strip(view)
 	if !strings.Contains(stripped, "`code`") || !strings.Contains(stripped, "**bold**") || !strings.Contains(stripped, "*italic*") {
 		t.Fatalf("expected markdown text in composer, got %q", stripped)
@@ -307,9 +297,7 @@ func TestComposerMarkdownRendering(t *testing.T) {
 
 func newMentionTestModel(t *testing.T, root string) Model {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	model := newTestModel(api.Session{ID: "mentions", Name: "Mentions"}, ctx, cancel)
+	model := New(nil, root, "mentions", Options{})
 	model.workspace = root
 	model.input.Focus()
 	return model
@@ -319,5 +307,18 @@ func openMentionMenu(model *Model, value string) {
 	model.input.SetValue(value)
 	model.input.CursorEnd()
 	_, _ = model.input.Update(nil)
-	_ = model.updateMentionMenu()
+	loadMentions(model, model.updateMentionMenu())
+}
+
+// loadMentions delivers the background workspace listing.
+func loadMentions(model *Model, cmd tea.Cmd) {
+	if cmd != nil {
+		*model, _ = model.update(cmd())
+	}
+}
+
+func selectMention(model *Model) bool {
+	ok, cmd := model.selectMention()
+	loadMentions(model, cmd)
+	return ok
 }

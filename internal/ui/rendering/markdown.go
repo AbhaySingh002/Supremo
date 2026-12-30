@@ -9,6 +9,9 @@ import (
 	"charm.land/glamour/v2/ansi"
 	glamourstyles "charm.land/glamour/v2/styles"
 	"github.com/doug/termtex"
+
+	"github.com/AbhaySingh002/supremo/internal/ui/components"
+	"github.com/AbhaySingh002/supremo/internal/ui/theme"
 )
 
 type glamourRendererCache struct {
@@ -51,21 +54,24 @@ func CachedGlamourRenderer(width, wordWrap int) (*glamour.TermRenderer, error) {
 func supremoMarkdownStyle() ansi.StyleConfig {
 	style := glamourstyles.DarkStyleConfig
 
-	text := "#E2E8F0"
-	strongColor := "#F5D77F" // Warm Soft Champagne / Gold Highlight (Matches Supremo Accent)
-	h1Color := "#E8B84A"     // Warm Gold / Amber (Supremo Accent)
-	h2Color := "#38BDF8"     // Vibrant Sky Blue / Cyan (Crisp Major Section)
-	h3Color := "#A99BE0"     // Soft Lavender / Violet (Supremo Plan & Orchestration)
-	h4Color := "#70C991"     // Soft Mint / Emerald (Supremo Success & Ready)
-	h5Color := "#F0A986"     // Warm Peach / Terracotta (Supremo Activity & Write)
-	h6Color := "#94A3B8"     // Slate Muted (Low-emphasis Heading)
-	codeColor := "#E29A61"
-	codeBg := "#171C24"
-	hrColor := "#334155"
-	bulletColor := "#38BDF8"
-	quoteBarColor := "#E8B84A"
-	linkCol := "#38BDF8"
-	tableBorder := "#334155"
+	// tone picks the shade that stays readable on the terminal's background.
+	tone := func(light, dark string) string {
+		if theme.Light() {
+			return light
+		}
+		return dark
+	}
+	strongColor := tone("#7A5200", "#F5D77F")
+	h1Color := tone("#8A6100", "#E8B84A")
+	h2Color := tone("#0B6E9E", "#38BDF8")
+	h3Color := tone("#6D5BC0", "#A99BE0")
+	h4Color := tone("#2E7D4F", "#70C991")
+	h5Color := tone("#A8532B", "#F0A986")
+	h6Color := tone("#5B6270", "#94A3B8")
+	codeColor := tone("#A34E12", "#E29A61")
+	codeBg := tone("#ECEEF2", "#171C24")
+	hrColor, tableBorder := tone("#B4BAC4", "#334155"), tone("#B4BAC4", "#334155")
+	bulletColor, linkCol, quoteBarColor := h2Color, h2Color, h1Color
 
 	bold := true
 	italic := true
@@ -73,16 +79,16 @@ func supremoMarkdownStyle() ansi.StyleConfig {
 	margin := uint(0)
 
 	style.Document.Margin = &margin
-	style.Document.Color = &text
-	style.Paragraph.Color = &text
+	// Body text keeps the terminal's own foreground colour.
+	style.Document.Color, style.Document.BlockPrefix, style.Document.BlockSuffix = nil, "", ""
+	style.Paragraph.Color = nil
 
-	// Strong (bold) text: luminous soft champagne gold tint matching the Supremo accent palette
 	style.Strong.Bold = &bold
 	style.Strong.Color = &strongColor
 
 	// Headings: clean left-aligned typography without artificial pseudo-borders or pipes
 	style.Heading.Bold = &bold
-	style.Heading.Color = &text
+	style.Heading.Color = nil
 
 	style.H1.Color = &h1Color
 	style.H1.Bold = &bold
@@ -134,6 +140,9 @@ func supremoMarkdownStyle() ansi.StyleConfig {
 	// Code blocks with syntax highlighting
 	style.CodeBlock.Margin = &margin
 	style.CodeBlock.Theme = "nord"
+	if theme.Light() {
+		style.CodeBlock.Theme = "github"
+	}
 
 	// Horizontal Rule: subtle smooth line
 	style.HorizontalRule.Color = &hrColor
@@ -183,7 +192,7 @@ func RenderMarkdownContent(content string, width, wordWrap int) (string, error) 
 	if err != nil {
 		return content, err
 	}
-	return strings.TrimSpace(rendered), nil
+	return components.TrimLines(components.Wrap(rendered, width)), nil
 }
 
 func safeExpandMath(content string) (expanded string) {

@@ -116,6 +116,7 @@ func standardCommands() []Command {
 		cmd("/init", "Create local workspace memory", InitializeWorkspace, exact(0)),
 		cmd("/krypton", "Remove Supremo state from this workspace", Krypton, exact(0)),
 		cmd("/session", "Open or manage chat sessions", Session, sessionArgs),
+		cmd("/resume", "Pick up an earlier chat", Session, resumeArgs),
 		cmd("/new", "Start a new blank chat session", NewSession, exact(0)),
 		cmd("/delete-session", "Open the session deletion menu", DeleteSession, exact(0)),
 		cmd("/rename-session", "Rename the current chat session", RenameSession, atLeast(1)),
@@ -185,6 +186,13 @@ func sessionArgs(args []string) error {
 		return nil
 	}
 	return fmt.Errorf("usage: /session [list|current|new [id]|switch <id>]")
+}
+
+func resumeArgs(args []string) error {
+	if len(args) <= 1 {
+		return nil
+	}
+	return fmt.Errorf("usage: /resume [session-id]")
 }
 
 func uxArgs(args []string) error {

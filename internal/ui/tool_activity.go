@@ -8,14 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/x/ansi"
-	zone "github.com/lrstanley/bubblezone"
-
 	"github.com/AbhaySingh002/supremo/internal/hostexec"
 	"github.com/AbhaySingh002/supremo/internal/ui/components"
 )
-
-const maxVisibleToolLines = 8
 
 type toolFamily int
 
@@ -63,700 +58,324 @@ func toolFamilyFor(tool string) toolFamily {
 	}
 }
 
-func (m Model) toolIcon(tool string) string {
-	symbol, fallback, style := "·", "-", m.styles.Tool
-	switch toolFamilyFor(tool) {
-	case toolCommand:
-		symbol, fallback, style = "$", "$", m.styles.ToolCommand
-	case toolRead:
-		symbol, fallback, style = "◫", "R", m.styles.ToolRead
-	case toolWrite:
-		symbol, fallback, style = "✎", "W", m.styles.ToolWrite
-	case toolSearch:
-		symbol, fallback, style = "⌕", "S", m.styles.ToolSearch
-	case toolList:
-		symbol, fallback, style = "☰", "L", m.styles.ToolRead
-	case toolCreate:
-		symbol, fallback, style = "+", "+", m.styles.ToolWrite
-	case toolDelete:
-		symbol, fallback, style = "−", "-", m.styles.ToolFailure
-	case toolRename:
-		symbol, fallback, style = "↪", ">", m.styles.ToolWrite
-	case toolGit:
-		symbol, fallback, style = "±", "G", m.styles.ToolGit
-	case toolWeb:
-		symbol, fallback, style = "↗", "W", m.styles.ToolRead
-	case toolAgent:
-		symbol, fallback, style = "◇", "A", m.styles.ToolAgent
-	}
-	return style.Width(2).Render(m.glyph(symbol, fallback))
+var toolVerbs = map[toolFamily]string{
+	toolCommand: "Run", toolRead: "Read", toolWrite: "Edit", toolSearch: "Search", toolList: "List",
+	toolCreate: "Create", toolDelete: "Delete", toolRename: "Rename", toolGit: "Git", toolWeb: "Fetch", toolAgent: "Agent",
 }
 
-// formatToolSummary produces a clean, high-signal single line summary for a tool execution.
-func (m Model) formatToolSummary(tool, status, arguments string) string {
-	path := prettyPath(toolLocation(arguments), m.workspace)
-	switch tool {
-	case "read_file":
-		summary := withTarget("Read", path)
-		startLine := toolIntArgument(arguments, "start_line")
-		endLine := toolIntArgument(arguments, "end_line")
-		if startLine > 0 && endLine > 0 {
-			return fmt.Sprintf("%s %d-%d", summary, startLine, endLine)
-		} else if startLine > 0 {
-			return fmt.Sprintf("%s %d+", summary, startLine)
-		} else if endLine > 0 {
-			return fmt.Sprintf("%s 1-%d", summary, endLine)
-		}
-		return summary
-	case "write_file", "replace_in_file":
-		return withTarget("Updated", path)
-	case "delete_file":
-		return withTarget("Removed", path)
-	case "rename_file":
-		return "Renamed files"
-	case "create_directory":
-		return withTarget("Created folder", path)
-	case "list_directory":
-		return withTarget("Listed", path)
-	case "glob":
-		if strings.EqualFold(status, "completed") {
-			return "Found"
-		}
-		return "Finding"
-	case "grep":
-		if strings.EqualFold(status, "completed") {
-			return "Searched"
-		}
-		return "Searching"
-	case "search_file_name":
-		return withTarget("Found files", quotedToolTarget(firstToolArg(arguments, "pattern", "query")))
-	case "search_text":
-		return withTarget("Searched", quotedToolTarget(firstToolArg(arguments, "pattern", "query")))
-	case "find_symbol":
-		return withTarget("Found symbol", quotedToolTarget(toolArgument(arguments, "symbol")))
-	case "find_references":
-		return withTarget("Found references to", quotedToolTarget(toolArgument(arguments, "symbol")))
-	case "repository_query":
-		return withTarget("Queried repository", quotedToolTarget(toolArgument(arguments, "query")))
-	case "git_status":
-		return "Checked git status"
-	case "git_diff":
-		return "Reviewed git diff"
-	case "git_log":
-		return "Read git log"
-	case "execute_command", "local_shell":
-		if status == "running" {
-			return "Running command…"
-		}
-		return "Ran command"
-	case "subagent":
-		return withTarget("Delegated", quotedToolTarget(toolArgument(arguments, "label")))
-	case "list_agents":
-		return "Listed agents"
-	case "send_message":
-		return withTarget("Messaged agent", quotedToolTarget(firstToolArg(arguments, "agent_id", "id")))
-	case "wait_agent":
-		return withTarget("Waited for agent", quotedToolTarget(firstToolArg(arguments, "agent_id", "id")))
-	case "interrupt_agent":
-		return withTarget("Interrupted agent", quotedToolTarget(firstToolArg(arguments, "agent_id", "id")))
-	case "web_fetch":
-		return "Fetched " + truncate(toolArgument(arguments, "url"), 50)
-	case "web_search":
-		return "Searched " + truncate(toolArgument(arguments, "query"), 50)
-	default:
-		return strings.ReplaceAll(tool, "_", " ")
+// toolArgs is a tool call's decoded argument object.
+type toolArgs map[string]any
+
+// parseToolArgs decodes arguments, tolerating a tool-name prefix.
+func parseToolArgs(arguments string) toolArgs {
+	var values toolArgs
+	if start := strings.Index(arguments, "{"); start >= 0 {
+		_ = json.Unmarshal([]byte(arguments[start:]), &values)
 	}
+	return values
 }
 
-// toolVerb returns a fixed-width verb label for the tool row.
-func toolVerb(tool, status string, live bool) string {
-	state := strings.ToLower(status)
-	isDone := state == "completed" || state == "approved"
-	switch toolFamilyFor(tool) {
-	case toolRead, toolList:
-		return "Read  "
-	case toolWrite, toolCreate:
-		return "Write "
-	case toolDelete:
-		if isDone {
-			return "Removed"
-		}
-		return "Remove"
-	case toolRename:
-		if isDone {
-			return "Renamed"
-		}
-		return "Rename"
-	case toolCommand:
-		if isDone {
-			return "Ran   "
-		}
-		return "Run   "
-	case toolSearch:
-		return "Search"
-	case toolGit:
-		return "Git   "
-	case toolWeb:
-		return "Fetch "
-	case toolAgent:
-		return "Agent "
-	default:
-		return "Tool  "
-	}
-}
-
-// toolTarget extracts the human-readable target (path basename, command, query).
-func (m Model) toolTarget(tool, arguments string) string {
-	switch toolFamilyFor(tool) {
-	case toolRead, toolWrite, toolCreate, toolDelete, toolList:
-		if path := toolLocation(arguments); path != "" {
-			return prettyPath(path, m.workspace)
-		}
-	case toolCommand:
-		if cmd := toolArgument(arguments, "command"); cmd != "" {
-			if args := toolArguments(arguments, "args"); len(args) > 0 {
-				return cmd + " " + strings.Join(args, " ")
-			}
-			return cmd
-		}
-	case toolSearch:
-		if q := firstToolArg(arguments, "pattern", "query"); q != "" {
-			return `"` + q + `"`
-		}
-	}
-	return strings.ReplaceAll(tool, "_", " ")
-}
-
-// toolLocation extracts the primary file or directory path from JSON arguments.
-func toolLocation(arguments string) string {
-	for _, name := range []string{"path", "directory"} {
-		if value := toolArgument(arguments, name); value != "" {
-			return value
+// first returns the first non-empty string among keys.
+func (a toolArgs) first(keys ...string) string {
+	for _, key := range keys {
+		if text, ok := a[key].(string); ok && text != "" {
+			return text
 		}
 	}
 	return ""
 }
 
-func firstToolArg(arguments string, names ...string) string {
-	for _, name := range names {
-		if value := toolArgument(arguments, name); value != "" {
-			return value
-		}
-	}
-	return ""
-}
-
-// toolArgument parses a single string field from JSON arguments.
-func toolArgument(arguments, key string) string {
-	start := strings.Index(arguments, "{")
-	if start < 0 {
-		return ""
-	}
-	var payload map[string]any
-	if json.Unmarshal([]byte(arguments[start:]), &payload) != nil {
-		return ""
-	}
-	if value, ok := payload[key].(string); ok {
-		return value
-	}
-	return ""
-}
-
-// toolIntArgument parses an integer field from JSON arguments.
-func toolIntArgument(arguments, key string) int {
-	start := strings.Index(arguments, "{")
-	if start < 0 {
-		return 0
-	}
-	var payload map[string]any
-	if json.Unmarshal([]byte(arguments[start:]), &payload) != nil {
-		return 0
-	}
-	if val, ok := payload[key]; ok {
-		switch v := val.(type) {
-		case float64:
-			return int(v)
-		case int:
-			return v
-		case string:
-			n, _ := strconv.Atoi(v)
-			return n
-		}
+func (a toolArgs) integer(key string) int {
+	switch value := a[key].(type) {
+	case float64:
+		return int(value)
+	case string:
+		n, _ := strconv.Atoi(value)
+		return n
 	}
 	return 0
 }
 
-func (m Model) toolRangeBadge(tool, arguments string) string {
-	if tool != "read_file" {
-		return ""
-	}
-	startLine := toolIntArgument(arguments, "start_line")
-	endLine := toolIntArgument(arguments, "end_line")
-	var text string
-	if startLine > 0 && endLine > 0 {
-		text = fmt.Sprintf("%d-%d", startLine, endLine)
-	} else if startLine > 0 {
-		text = fmt.Sprintf("%d+", startLine)
-	} else if endLine > 0 {
-		text = fmt.Sprintf("1-%d", endLine)
-	} else {
-		text = "full"
-	}
-	return m.styles.RangeBadge.Render(text)
-}
-
-// toolArguments parses an array of string fields from JSON arguments.
-func toolArguments(arguments, key string) []string {
-	start := strings.Index(arguments, "{")
-	if start < 0 {
-		return nil
-	}
-	var payload map[string]any
-	if json.Unmarshal([]byte(arguments[start:]), &payload) != nil {
-		return nil
-	}
-	items, ok := payload[key].([]any)
-	if !ok {
-		return nil
-	}
-	var out []string
+// command returns the quoted shell line of a command tool.
+func (a toolArgs) command() string {
+	command := a.first("command")
+	items, _ := a["args"].([]any)
+	var args []string
 	for _, item := range items {
-		if text, ok := item.(string); ok && text != "" {
-			out = append(out, text)
+		if text, ok := item.(string); ok {
+			args = append(args, text)
 		}
 	}
-	return out
-}
-
-func withTarget(action, target string) string {
-	if target == "" {
-		return action
+	if command == "" || len(args) == 0 {
+		return command
 	}
-	return fmt.Sprintf("%s %s", action, target)
+	return hostexec.QuoteArgs(command, args)
 }
 
-func quotedToolTarget(target string) string {
-	if target == "" {
-		return ""
+// toolTarget is what the call acts on: a path, a command, a query, a URL.
+func (m Model) toolTarget(tool string, args toolArgs) string {
+	path := ""
+	if raw := args.first("path", "directory"); raw != "" {
+		path = prettyPath(raw, m.workspace)
 	}
-	return fmt.Sprintf("%q", target)
+	switch toolFamilyFor(tool) {
+	case toolCommand:
+		return args.command()
+	case toolRead:
+		start, end := args.integer("start_line"), args.integer("end_line")
+		switch {
+		case start > 0 && end > 0:
+			return fmt.Sprintf("%s:%d-%d", path, start, end)
+		case start > 0:
+			return fmt.Sprintf("%s:%d+", path, start)
+		case end > 0:
+			return fmt.Sprintf("%s:1-%d", path, end)
+		}
+		return path
+	case toolWrite, toolCreate, toolDelete, toolList:
+		return path
+	case toolRename:
+		if from, to := args.first("old_path"), args.first("new_path"); from != "" {
+			return prettyPath(from, m.workspace) + " → " + prettyPath(to, m.workspace)
+		}
+	case toolSearch:
+		if query := args.first("pattern", "query", "symbol"); query != "" {
+			target := strconv.Quote(query)
+			if path != "" && path != "." {
+				target += " in " + path
+			}
+			return target
+		}
+	case toolWeb:
+		return args.first("url", "query")
+	case toolAgent:
+		if label := args.first("label", "agent_id", "id"); label != "" {
+			return strings.ReplaceAll(tool, "_", " ") + " " + label
+		}
+	case toolGit:
+		return strings.TrimPrefix(tool, "git_")
+	}
+	return strings.ReplaceAll(tool, "_", " ")
 }
 
-// ToolStatusBadge returns a semantic, styled badge for the tool status.
-func (m Model) ToolStatusBadge(status string, live bool) string {
-	state := strings.ToLower(status)
-	switch {
-	case live || state == "running":
-		return m.styles.ToolRunning.Render(m.spinner.View())
-	case state == "completed" || state == "approved":
-		return m.styles.ToolSuccess.Render(m.glyph("✓", "OK"))
-	case state == "dry run":
-		return m.styles.Warning.Render(m.glyph("○", "-") + " dry run")
-	case state == "canceled" || state == "timed out":
-		return m.styles.Warning.Render(m.glyph("×", "X") + " " + state)
-	case state == "failed" || state == "denied":
-		return m.styles.ToolFailure.Render(m.glyph("✗", "X"))
-	case state == "waiting approval":
-		return m.styles.Warning.Render("? approval")
-	case state == "queued":
-		return m.styles.Muted.Render(m.glyph("○", "-") + " queued")
+// toolMarker is the state glyph in front of a tool row.
+func (m Model) toolMarker(status string) string {
+	switch status {
+	case "running":
+		return m.styles.Accent.Render(m.spinner.View())
+	case "completed":
+		return m.styles.Success.Render(m.styles.Glyph("✓", "+"))
+	case "canceled", "timed out":
+		return m.styles.Warning.Render(m.styles.Glyph("×", "x"))
 	default:
-		if state == "" {
-			state = "queued"
-		}
-		return m.styles.Muted.Render(m.glyph("○", "-") + " " + state)
+		return m.styles.Error.Render(m.styles.Glyph("✗", "X"))
 	}
 }
 
-func (m Model) toolBatchIndices(batchID string) []int {
-	if batchID == "" {
-		return nil
+// Output previews under a compact tool row. A command the user typed shows
+// far more than one the agent ran; everything is in the ctrl+o transcript.
+const (
+	previewLines      = 3
+	diffPreviewLines  = 12
+	shellPreviewLines = 30
+)
+
+// renderTool draws one tool call: marker, verb, target, outcome, and a short
+// preview. expanded adds the full invocation and output.
+func (m Model) renderTool(entry transcriptEntry, expanded bool) string {
+	args := parseToolArgs(entry.arguments)
+	family := toolFamilyFor(entry.tool)
+	verb := toolVerbs[family]
+	if verb == "" {
+		verb = "Tool"
 	}
-	indices := make([]int, 0, 4)
-	for index := range m.entries {
-		if m.entries[index].kind == entryTool && m.entries[index].toolBatchID == batchID {
-			indices = append(indices, index)
+	output, exitCode := entry.details, ""
+	if family == toolCommand {
+		output, exitCode = splitExitStatus(output)
+	}
+	var notes []string
+	if entry.summary != "" {
+		notes = append(notes, entry.summary)
+	}
+	if exitCode != "" && exitCode != "0" {
+		notes = append(notes, "exit "+exitCode)
+	}
+	if entry.toolStatus == "canceled" || entry.toolStatus == "timed out" {
+		notes = append(notes, entry.toolStatus)
+	}
+	duration := entry.duration
+	if entry.toolStatus == "running" && !entry.startTime.IsZero() {
+		duration = time.Since(entry.startTime)
+	}
+	if duration >= time.Second {
+		notes = append(notes, formatDuration(duration))
+	}
+	note := ""
+	if len(notes) > 0 {
+		note = m.styles.Muted.Render(" · " + strings.Join(notes, " · "))
+	}
+	head := m.toolMarker(entry.toolStatus) + " " + m.styles.Title.Render(verb) + " "
+	width := m.textWidth()
+	target := strings.Join(strings.Fields(m.toolTarget(entry.tool, args)), " ")
+	if expanded {
+		if family == toolOther || family == toolAgent {
+			target = m.toolInvocation(entry.tool, args)
 		}
+		head = components.Hang(head, components.Wrap(target+note, max(1, width-2)))
+	} else {
+		room := max(8, width-components.Width(head)-components.Width(note))
+		head += components.Truncate(target, room) + note
 	}
-	return indices
+	body := m.toolPreview(entry, family, output, expanded)
+	if body == "" {
+		return head
+	}
+	return head + "\n" + components.Hang("  "+m.styles.Muted.Render(m.styles.Glyph("⎿", "|"))+" ", body)
 }
 
-func (m Model) renderToolBatch(indices []int) string {
-	if len(indices) == 0 {
+func (m Model) toolPreview(entry transcriptEntry, family toolFamily, output string, expanded bool) string {
+	output = strings.TrimRight(output, "\n ")
+	if strings.TrimSpace(output) == "" {
+		if entry.tool == "local_shell" && entry.toolStatus == "completed" {
+			return m.styles.Dim.Render("(no output)")
+		}
 		return ""
 	}
-	batchID := m.entries[indices[0]].toolBatchID
-	collapsed := m.collapsedToolBatches[batchID] && !m.transcriptMode
-	status := m.ToolStatusBadge(toolBatchStatus(m.entries, indices), false)
-	summary := toolBatchSummary(m.entries, indices)
-
-	var totalDuration time.Duration
-	for _, idx := range indices {
-		totalDuration += m.entries[idx].duration
+	limit, keepTail := 0, false
+	failed := entry.toolStatus == "failed"
+	switch {
+	case expanded:
+		limit = -1
+	case entry.tool == "local_shell":
+		limit, keepTail = shellPreviewLines, true
+	case family == toolCommand:
+		limit, keepTail = previewLines, true
+	case failed:
+		limit = previewLines
+	case family == toolWrite:
+		if output = diffHunks(output); output != "" {
+			limit = diffPreviewLines
+		}
 	}
-	meta := ""
-	if totalDuration > 0 {
-		meta = formatDuration(totalDuration)
+	if limit == 0 || output == "" {
+		return ""
 	}
-
-	left := "  " + status + " " + m.styles.ToolVerb.Render("Tools ") + "  " + m.styles.Text.Render(summary)
-	header := left
-	if meta != "" {
-		leftWidth := ansi.StringWidth(left)
-		metaWidth := ansi.StringWidth(meta)
-		gap := max(2, m.contentWidth()-leftWidth-metaWidth-4)
-		header = left + strings.Repeat(" ", gap) + m.styles.ToolTime.Render(meta)
+	lines := strings.Split(components.Wrap(output, max(1, m.textWidth()-4)), "\n")
+	hidden := 0
+	if limit > 0 && len(lines) > limit {
+		hidden = len(lines) - limit
+		if keepTail {
+			lines = lines[hidden:]
+		} else {
+			lines = lines[:limit]
+		}
 	}
-	header = zone.Mark(fmt.Sprintf("tool-batch-%d", indices[0]), header)
-	if collapsed {
-		return header
+	for i, line := range lines {
+		style := m.styles.Dim
+		switch {
+		case family == toolWrite && strings.HasPrefix(line, "+"):
+			style = m.styles.Added
+		case family == toolWrite && strings.HasPrefix(line, "-"):
+			style = m.styles.Removed
+		}
+		if line != "" {
+			lines[i] = style.Render(line)
+		}
 	}
-	var children []string
-	for _, index := range indices {
-		raw := m.renderToolEntry(index, m.entries[index], m.active != nil && index == m.liveEntry, false)
-		children = append(children, strings.Split(strings.TrimPrefix(raw, "  "), "\n")...)
+	if hidden > 0 {
+		more := m.styles.Muted.Render(fmt.Sprintf("%s %d more lines · ctrl+o", m.styles.Glyph("…", "..."), hidden))
+		if keepTail {
+			lines = append([]string{more}, lines...)
+		} else {
+			lines = append(lines, more)
+		}
 	}
-	return header + "\n" + m.nestUnder(children)
+	return strings.Join(lines, "\n")
 }
 
-// nestUnder hangs rows beneath a parent row with a result connector on the
-// first line, the way a terminal transcript shows output under a command.
-func (m Model) nestUnder(lines []string) string {
-	connector := m.styles.Muted.Render(m.glyph("⎿", "|"))
-	out := make([]string, 0, len(lines))
-	for i, line := range lines {
-		if i == 0 {
-			out = append(out, "  "+connector+" "+line)
-			continue
+// diffHunks returns the changed lines of a unified diff inside details.
+func diffHunks(details string) string {
+	var out []string
+	inHunk := false
+	for _, line := range strings.Split(details, "\n") {
+		switch {
+		case strings.HasPrefix(line, "@@"):
+			inHunk = true
+		case strings.HasPrefix(line, "--- "), strings.HasPrefix(line, "+++ "), strings.HasPrefix(line, "diff "):
+			inHunk = inHunk && !strings.HasPrefix(line, "diff ")
+		case inHunk && line != "" && strings.ContainsRune("+- ", rune(line[0])):
+			out = append(out, line)
 		}
-		out = append(out, "    "+line)
 	}
 	return strings.Join(out, "\n")
 }
 
-// renderSingleToolTree formats one tool row with its details nested beneath it.
-func (m Model) renderSingleToolTree(index int) string {
-	entry := m.entries[index]
-	live := m.active != nil && index == m.liveEntry
-	row := m.renderToolEntry(index, entry, live, false)
-	lines := strings.Split(row, "\n")
-	if len(lines) == 1 {
-		return lines[0]
-	}
-	details := make([]string, 0, len(lines)-1)
-	for _, line := range lines[1:] {
-		details = append(details, strings.TrimPrefix(line, "  "))
-	}
-	return lines[0] + "\n" + m.nestUnder(details)
-}
-
-func (m Model) batchIconTool(indices []int) string {
-	for _, family := range []toolFamily{toolWrite, toolCreate, toolRename, toolDelete, toolCommand, toolSearch, toolRead, toolList, toolGit, toolWeb, toolAgent} {
-		for _, index := range indices {
-			if toolFamilyFor(m.entries[index].tool) == family {
-				return m.entries[index].tool
-			}
-		}
-	}
-	return m.entries[indices[0]].tool
-}
-
-func toolBatchSummary(entries []transcriptEntry, indices []int) string {
-	counts := make(map[toolFamily]int)
-	for _, index := range indices {
-		counts[toolFamilyFor(entries[index].tool)]++
-	}
-	parts := make([]string, 0, 6)
-	changes := counts[toolWrite] + counts[toolCreate] + counts[toolRename] + counts[toolDelete]
-	if changes > 0 {
-		parts = append(parts, countedAction(changes, "edited 1 file", "edited %d files"))
-	}
-	reads := counts[toolRead] + counts[toolList]
-	if reads > 0 {
-		parts = append(parts, countedAction(reads, "read 1 file", "read %d files"))
-	}
-	if count := counts[toolSearch]; count > 0 {
-		parts = append(parts, countedAction(count, "ran 1 search", "ran %d searches"))
-	}
-	if count := counts[toolCommand]; count > 0 {
-		parts = append(parts, countedAction(count, "ran 1 command", "ran %d commands"))
-	}
-	if count := counts[toolGit]; count > 0 {
-		parts = append(parts, countedAction(count, "inspected Git", "ran %d Git inspections"))
-	}
-	if count := counts[toolWeb]; count > 0 {
-		parts = append(parts, countedAction(count, "fetched 1 page", "fetched %d pages"))
-	}
-	if count := counts[toolAgent]; count > 0 {
-		parts = append(parts, countedAction(count, "used 1 subagent", "used %d subagents"))
-	}
-	if count := counts[toolOther]; count > 0 {
-		parts = append(parts, countedAction(count, "ran 1 tool", "ran %d tools"))
-	}
-	if len(parts) == 0 {
-		return "Tool activity"
-	}
-	parts[0] = strings.ToUpper(parts[0][:1]) + parts[0][1:]
-	return strings.Join(parts, ", ")
-}
-
-func countedAction(count int, singular, plural string) string {
-	if count == 1 {
-		return singular
-	}
-	return fmt.Sprintf(plural, count)
-}
-
-func toolBatchStatus(entries []transcriptEntry, indices []int) string {
-	status := "completed"
-	for _, index := range indices {
-		switch strings.ToLower(entries[index].toolStatus) {
-		case "failed", "denied":
-			return entries[index].toolStatus
-		case "waiting approval":
-			status = "waiting approval"
-		case "running", "queued":
-			if status != "waiting approval" {
-				status = entries[index].toolStatus
-			}
-		case "canceled", "timed out":
-			if status == "completed" {
-				status = entries[index].toolStatus
-			}
-		}
-	}
-	return status
-}
-
-// RenderToolEntry formats a tool transcript row with clean visual hierarchy and click zones.
-func (m Model) RenderToolEntry(index int, entry transcriptEntry, live bool) string {
-	return m.renderToolEntry(index, entry, live, false)
-}
-
-func formatDuration(d time.Duration) string {
-	if d <= 0 {
-		return ""
-	}
-	if d < 100*time.Millisecond {
-		return "0.1s"
-	}
-	if d < time.Minute {
-		return fmt.Sprintf("%.1fs", d.Seconds())
-	}
-	return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
-}
-
-// oneLineTarget flattens multi-line tool targets (e.g. heredoc-style shell
-// commands) so a transcript row never spans multiple lines, then fits it to
-// the space left of the row by badge, verb, and right-aligned meta.
-func oneLineTarget(target string) string {
-	if !strings.ContainsAny(target, "\r\n\t") {
-		return target
-	}
-	return strings.Join(strings.Fields(target), " ")
-}
-
-func (m Model) renderToolEntry(index int, entry transcriptEntry, live, nested bool) string {
-	badge := m.ToolStatusBadge(entry.toolStatus, live)
-	verb := toolVerb(entry.tool, entry.toolStatus, live)
-	target := oneLineTarget(m.toolTarget(entry.tool, entry.arguments))
-
-	labelStyle := m.styles.Text
-	if strings.EqualFold(entry.toolStatus, "completed") || strings.EqualFold(entry.toolStatus, "approved") {
-		labelStyle = m.styles.Muted
-	}
-
-	runningCommand := toolFamilyFor(entry.tool) == toolCommand && (live || strings.EqualFold(entry.toolStatus, "running"))
-
-	var metaParts []string
-	if entry.linesCount > 0 {
-		metaParts = append(metaParts, fmt.Sprintf("%d lines", entry.linesCount))
-	}
-	if entry.matchCount > 0 {
-		metaParts = append(metaParts, fmt.Sprintf("%d matches", entry.matchCount))
-	}
-	duration := entry.duration
-	if duration == 0 && strings.EqualFold(entry.toolStatus, "running") && !entry.startTime.IsZero() {
-		duration = time.Since(entry.startTime)
-	}
-	if duration > 0 {
-		metaParts = append(metaParts, formatDuration(duration))
-	}
-	meta := strings.Join(metaParts, " · ")
-
-	rangeBadge := m.toolRangeBadge(entry.tool, entry.arguments)
-	rangeWidth := 0
-	if rangeBadge != "" {
-		rangeWidth = ansi.StringWidth(rangeBadge) + 2
-	}
-
-	nestedIndent := "  "
-	if nested {
-		nestedIndent = "    "
-	}
-
-	prefix := nestedIndent + badge + " " + m.styles.ToolVerb.Render(verb) + "  "
-	budget := m.contentWidth() - ansi.StringWidth(prefix) - 2 - rangeWidth
-	if meta != "" {
-		budget -= ansi.StringWidth(meta) + 4
-	}
-	if budget < 12 {
-		budget = 12
-	}
-	targetRendered := labelStyle.Render(ansi.Truncate(target, budget, m.glyph("…", "...")))
-	if rangeBadge != "" {
-		targetRendered += "  " + rangeBadge
-	}
-	left := prefix + targetRendered
-	header := left
-	if meta != "" {
-		leftWidth := ansi.StringWidth(left)
-		metaWidth := ansi.StringWidth(meta)
-		gap := max(2, m.contentWidth()-leftWidth-metaWidth-4)
-		header = left + strings.Repeat(" ", gap) + m.styles.ToolTime.Render(meta)
-	}
-
-	header = zone.Mark(fmt.Sprintf("tool-%d", index), header)
-	rawDetails := entry.details
-	exitCode := ""
-	if toolFamilyFor(entry.tool) == toolCommand {
-		rawDetails, exitCode = splitExitStatus(rawDetails)
-	}
-	rawDetails = m.wrapToolDetails(rawDetails)
-	details, start, end, total := visibleToolDetails(rawDetails, entry.detailOffset)
-	if total > maxVisibleToolLines {
-		details += fmt.Sprintf("\n%s lines %d–%d of %d", m.glyph("…", "..."), start+1, end, total)
-	}
-	expanded := m.toolExpanded(entry)
-	if expanded && (details != "" || exitCode != "" || runningCommand) {
-		details = zone.Mark(fmt.Sprintf("tool-details-%d", index), m.terminalToolDetails(entry, details, exitCode))
-	} else if !expanded {
-		details = ""
-	}
-	if rawDetails == "" && exitCode == "" && !runningCommand {
-		details = ""
-	}
-	if nested && expanded && details != "" {
-		return header + "\n" + details
-	}
-	return components.ToolView(header, "", details, expanded, "", m.glyph)
-}
-
-// toolExpanded reports whether a tool row shows its details: either the
-// reader opened it, or the feed is in transcript mode.
-func (m Model) toolExpanded(entry transcriptEntry) bool {
-	return entry.expanded || m.transcriptMode
-}
-
-func toolHasDetails(entry transcriptEntry, runningCommand bool) bool {
-	return entry.artifactID != "" || entry.details != "" || runningCommand
-}
-
-func (m Model) terminalToolDetails(entry transcriptEntry, output, exitCode string) string {
-	lines := make([]string, 0, 5)
-	if invocation := strings.TrimSpace(m.toolInvocation(entry.tool, entry.arguments)); invocation != "" {
-		lines = append(lines, m.styles.Accent.Render(invocation))
-	}
-	if exitCode != "" {
-		lines = append(lines, m.styles.Muted.Render("exit "+exitCode))
-	}
-	if entry.duration > 0 {
-		lines = append(lines, m.styles.Muted.Render("duration: "+formatDuration(entry.duration)))
-	}
-	if strings.TrimSpace(output) != "" {
-		lines = append(lines, "", m.styles.Muted.Render(output))
-	}
-	outerWidth := max(20, min(96, m.contentWidth()-6))
-	return m.styles.ToolDrawer.Width(max(1, outerWidth-m.styles.ToolDrawer.GetHorizontalFrameSize())).Render(strings.Join(lines, "\n"))
-}
-
-func (m Model) wrapToolDetails(details string) string {
-	if strings.TrimSpace(details) == "" {
-		return ""
-	}
-	return ansi.Hardwrap(details, max(12, min(88, m.contentWidth()-12)), true)
-}
-
 func splitExitStatus(output string) (string, string) {
-	lines := strings.Split(strings.TrimSpace(output), "\n")
-	if len(lines) == 0 {
-		return "", ""
-	}
-	last := strings.TrimSpace(lines[len(lines)-1])
-	if strings.HasPrefix(last, "exit ") {
-		code := strings.TrimSpace(strings.TrimPrefix(last, "exit "))
+	output = strings.TrimSpace(output)
+	start := strings.LastIndex(output, "\n") + 1
+	if code, ok := strings.CutPrefix(strings.TrimSpace(output[start:]), "exit "); ok {
 		if _, err := strconv.Atoi(code); err == nil {
-			return strings.TrimSpace(strings.Join(lines[:len(lines)-1], "\n")), code
+			return strings.TrimSpace(output[:start]), code
 		}
 	}
-	return strings.TrimSpace(output), ""
+	return output, ""
 }
 
-func (m Model) newLocalShellEntry(command string) transcriptEntry {
-	arguments, _ := json.Marshal(map[string]string{"command": command})
-	return transcriptEntry{
-		kind: entryTool, content: m.formatToolSummary("local_shell", "running", string(arguments)), tool: "local_shell", toolStatus: "running",
-		arguments: string(arguments), dirty: true,
-	}
-}
-
-func (m Model) toolInvocation(tool, arguments string) string {
-	if tool == "execute_command" || tool == "local_shell" {
-		command := toolArgument(arguments, "command")
-		if args := toolArguments(arguments, "args"); len(args) > 0 {
-			command = hostexec.QuoteArgs(command, args)
-		}
-		if command != "" {
-			return "$ " + command
-		}
-	}
-	if tool == "list_directory" {
-		if path := toolArgument(arguments, "path"); path != "" {
-			return "$ ls -a -- " + prettyPath(path, m.workspace)
-		}
-	}
-	label := strings.ReplaceAll(tool, "_", " ")
-	start := strings.Index(arguments, "{")
-	if start < 0 {
-		return label
-	}
-	var values map[string]any
-	if json.Unmarshal([]byte(arguments[start:]), &values) != nil {
-		return label
-	}
-	keys := make([]string, 0, len(values))
-	for key, value := range values {
+// toolInvocation spells out a call that has no more specific presentation,
+// leaving out bulky and secret fields.
+func (m Model) toolInvocation(tool string, args toolArgs) string {
+	fields := make([]string, 0, len(args))
+	for key, value := range args {
 		switch key {
 		case "content", "replacement", "prompt", "message", "environment", "api_key", "key":
 			continue
 		}
 		switch value.(type) {
 		case string, bool, float64:
-			keys = append(keys, key)
+			fields = append(fields, fmt.Sprintf("%s=%v", key, value))
 		}
 	}
-	sort.Strings(keys)
-	fields := make([]string, 0, len(keys))
-	for _, key := range keys {
-		value := values[key]
-		if text, ok := value.(string); ok && pathArgumentKeys[key] {
-			value = prettyPath(text, m.workspace)
+	sort.Strings(fields)
+	return strings.TrimSpace(strings.ReplaceAll(tool, "_", " ") + "  " + strings.Join(fields, "  "))
+}
+
+func newToolEntry(tool, callID, arguments string) transcriptEntry {
+	return transcriptEntry{kind: entryTool, tool: tool, toolCallID: callID, arguments: arguments, toolStatus: "running", startTime: time.Now()}
+}
+
+// finishTool records a tool's outcome. Live events and restored history both
+// go through it, so a resumed chat shows the same rows.
+func finishTool(entry *transcriptEntry, status, output string) {
+	entry.toolStatus = status
+	entry.details = toolResultDetails(entry.tool, output)
+	entry.summary = toolSummary(toolFamilyFor(entry.tool), entry.arguments, output)
+}
+
+// toolSummary is the short outcome shown after a tool's target. Tools report
+// it on the first lines of their text output; writes are counted here.
+func toolSummary(family toolFamily, arguments, output string) string {
+	first, rest, _ := strings.Cut(strings.TrimSpace(output), "\n")
+	switch family {
+	case toolWrite:
+		if content := parseToolArgs(arguments).first("content"); content != "" {
+			return countOf(strings.Count(strings.TrimSuffix(content, "\n"), "\n")+1, "line")
 		}
-		fields = append(fields, fmt.Sprintf("%s=%v", key, value))
+	case toolRead:
+		second, _, _ := strings.Cut(rest, "\n")
+		if summary, ok := strings.CutPrefix(second, "lines "); ok {
+			return "lines " + summary
+		}
+	case toolSearch:
+		if first != "" && !strings.ContainsAny(first[:1], "{[") && !strings.HasPrefix(first, "Error:") {
+			return components.Truncate(first, 60)
+		}
 	}
-	if len(fields) > 0 {
-		label += "  " + strings.Join(fields, "  ")
-	}
-	return label
+	return ""
 }
 
-// pathArgumentKeys lists argument fields whose values display as prettified paths.
-var pathArgumentKeys = map[string]bool{
-	"path": true, "directory": true, "old_path": true, "new_path": true,
-}
-
-// RenderDiffEntry formats a diff row with clickable zone and clean layout.
-func (m Model) RenderDiffEntry(index int, entry transcriptEntry) string {
-	row := m.styles.Info.Render("changed " + diffSummary(entry.content))
-	return zone.Mark(fmt.Sprintf("diff-%d", index), row)
+func countOf(n int, unit string) string {
+	if n == 1 {
+		return "1 " + unit
+	}
+	return fmt.Sprintf("%d %ss", n, unit)
 }

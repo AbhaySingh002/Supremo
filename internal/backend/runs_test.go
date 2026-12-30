@@ -135,7 +135,7 @@ func TestAPIEventProjectsTypedToolResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	record.Message = models.Message{Role: models.RoleTool, Content: "contents", ToolCallID: "call-1", ToolName: "read_file"}
+	record.Message = models.Message{Role: models.RoleTool, Content: "contents", ToolCallID: "call-1", ToolName: "read_file", IsError: true}
 	input, err := sessionlog.ToEventInput("chat", record)
 	if err != nil {
 		t.Fatal(err)
@@ -146,7 +146,7 @@ func TestAPIEventProjectsTypedToolResult(t *testing.T) {
 	}
 	event := apiEvent(state.Event{Type: input.Type, Payload: payload})
 	var result api.ToolResult
-	if err := json.Unmarshal(event.Data, &result); err != nil || result.ToolCallID != "call-1" || result.ToolName != "read_file" || result.Content != "contents" {
+	if err := json.Unmarshal(event.Data, &result); err != nil || result.ToolCallID != "call-1" || result.ToolName != "read_file" || result.Content != "contents" || !result.IsError {
 		t.Fatalf("tool result event = %#v, %v", result, err)
 	}
 }

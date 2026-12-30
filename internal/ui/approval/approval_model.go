@@ -12,9 +12,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-	zone "github.com/lrstanley/bubblezone"
 
 	"github.com/AbhaySingh002/supremo/internal/hostexec"
+	"github.com/AbhaySingh002/supremo/internal/ui/components"
 	"github.com/AbhaySingh002/supremo/internal/ui/rendering"
 )
 
@@ -75,8 +75,6 @@ func NewApprovalModel(tool, arguments string, st rendering.Styles) *ApprovalMode
 	input.SetStyles(styles)
 	body := viewport.New(viewport.WithWidth(56), viewport.WithHeight(8))
 	body.FillHeight = false
-	body.MouseWheelEnabled = true
-	body.MouseWheelDelta = 2
 	return &ApprovalModel{
 		tool:      tool,
 		arguments: arguments,
@@ -100,7 +98,7 @@ func (m *ApprovalModel) IsEditing() bool { return m.editing }
 // SetError sets the validation error message.
 func (m *ApprovalModel) SetError(err string) { m.err = err }
 
-// Select sets the highlighted decision for keyboard and mouse activation.
+// Select sets the highlighted decision for keyboard activation.
 func (m *ApprovalModel) Select(choice int) {
 	m.choice = min(approvalDeny, max(approvalAllow, choice))
 }
@@ -109,12 +107,6 @@ func (m *ApprovalModel) Select(choice int) {
 func (m *ApprovalModel) Update(msg tea.Msg) (*ApprovalModel, tea.Cmd) {
 	if m.deciding {
 		return m, nil
-	}
-
-	if _, ok := msg.(tea.MouseWheelMsg); ok && !m.editing {
-		var cmd tea.Cmd
-		m.body, cmd = m.body.Update(msg)
-		return m, cmd
 	}
 
 	keyMsg, ok := msg.(tea.KeyPressMsg)
@@ -209,19 +201,13 @@ func (m *ApprovalModel) choiceAction() tea.Cmd {
 	}
 }
 
-// View renders the approval card docked above the composer. The card spans
+// View renders the approval card in the composer's place. The card spans
 // the available width; maxHeight caps its height so the transcript above
 // stays visible, with long argument bodies scrolling inside the budget.
 func (m *ApprovalModel) View(width, maxHeight int) string {
-	cardWidth := max(36, width)
-	innerWidth := max(16, cardWidth-6)
+	cardWidth := max(20, width)
+	innerWidth := max(16, cardWidth-m.styles.Modal.GetHorizontalFrameSize())
 
-	border := lipgloss.RoundedBorder()
-	if m.styles.Ascii {
-		border = lipgloss.NormalBorder()
-	}
-
-	titleText := " Permission required "
 	promptText := FormatPrompt(m.tool, m.arguments)
 	actionHeader := m.styles.Text.Bold(true).Render(promptText)
 
@@ -231,7 +217,7 @@ func (m *ApprovalModel) View(width, maxHeight int) string {
 		footer = m.styles.Accent.Render("Submitting decision...")
 	}
 
-	fixed := 3 + lipgloss.Height(actionHeader) + lipgloss.Height(choices) + lipgloss.Height(footer)
+	fixed := 4 + lipgloss.Height(actionHeader) + lipgloss.Height(choices) + lipgloss.Height(footer)
 	availableBody := max(1, maxHeight-fixed)
 
 	var argBody string
@@ -270,23 +256,7 @@ func (m *ApprovalModel) View(width, maxHeight int) string {
 		bodyLines = append(bodyLines, m.styles.Error.Render("× "+m.err))
 	}
 
-	topDashes := max(0, cardWidth-2-ansi.StringWidth(titleText)-1)
-	topLine := border.TopLeft + border.Top + m.styles.ApprovalDanger.Render(titleText) + strings.Repeat(border.Top, topDashes) + border.TopRight
-	bottomLine := border.BottomLeft + strings.Repeat(border.Bottom, max(0, cardWidth-2)) + border.BottomRight
-
-	var card strings.Builder
-	card.WriteString(m.styles.Warning.Render(topLine))
-	card.WriteString("\n")
-	for _, bl := range bodyLines {
-		for _, row := range strings.Split(bl, "\n") {
-			rowWidth := ansi.StringWidth(row)
-			pad := max(0, cardWidth-2-2-rowWidth)
-			card.WriteString(m.styles.Warning.Render(border.Left) + "  " + row + strings.Repeat(" ", pad) + m.styles.Warning.Render(border.Right) + "\n")
-		}
-	}
-	card.WriteString(m.styles.Warning.Render(bottomLine))
-
-	return card.String()
+	return components.Card(m.styles.Modal, cardWidth, m.styles.ApprovalDanger.Render("Permission required"), strings.Join(bodyLines, "\n"))
 }
 
 func (m *ApprovalModel) choiceView() string {
@@ -301,14 +271,7 @@ func (m *ApprovalModel) choiceView() string {
 	}
 	lines := make([]string, 0, len(labels))
 	for index, label := range labels {
-		bullet := "○ "
-		style := m.styles.Text
-		if index == m.choice {
-			bullet = "● "
-			style = m.styles.Accent
-		}
-		line := fmt.Sprintf(" %d %s%s", index+1, bullet, label)
-		lines = append(lines, zone.Mark(fmt.Sprintf("approval-choice-%d", index), style.Render(line)))
+		lines = append(lines, components.MenuRow(fmt.Sprintf("%d. %s", index+1, label), "", false, index == m.choice, 48))
 	}
 	return strings.Join(lines, "\n")
 }

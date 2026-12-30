@@ -2,27 +2,20 @@ package ui
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
+	"time"
 
+	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/AbhaySingh002/supremo/internal/api"
-	"github.com/AbhaySingh002/supremo/internal/ui/components"
+	"github.com/AbhaySingh002/supremo/internal/ui/rendering"
+	"github.com/AbhaySingh002/supremo/internal/ui/selectors"
 )
-
-type sessionItem struct{ session api.Session }
-
-func (i sessionItem) Title() string {
-	if i.session.Name != "" {
-		return i.session.Name
-	}
-	return i.session.ID
-}
-func (i sessionItem) Description() string { return i.session.ID }
-func (i sessionItem) FilterValue() string { return i.session.Name + " " + i.session.ID }
 
 type sessionsLoadedMsg struct {
 	sessions []api.Session
@@ -30,15 +23,9 @@ type sessionsLoadedMsg struct {
 }
 
 type sessionDeletedMsg struct {
-	deletedID string
-	session   *api.Session
-	err       error
-}
-
-type conversationLoadedMsg struct {
-	session  api.Session
-	messages []api.Message
-	err      error
+	deleted api.Session
+	next    *api.Session // set when the open chat was deleted
+	err     error
 }
 
 type sideAnswerMsg struct {
@@ -48,371 +35,290 @@ type sideAnswerMsg struct {
 
 type kryptonResultMsg struct{ err error }
 
-func (m *Model) openSessionsOverlay(deleting bool) tea.Cmd {
-	m.paletteOpen = false
-	m.priorFocus, m.focus = m.focus, focusOverlay
-	m.input.Blur()
-	m.surface = surfaceSessions
-	if deleting {
-		m.surface = surfaceDeleteSession
-	}
-	m.overlayTarget = nil
-	m.overlayConfirm, m.overlayForce, m.overlayError = false, false, ""
-	m.overlayList.Title = map[bool]string{true: "Delete chat session", false: "Switch chat session"}[deleting]
-	m.layout()
+type workspaceDiffLoadedMsg struct {
+	diff    string
+	summary string
+	err     error
+}
+
+type diffRenderedMsg struct{ rendered string }
+
+// openSessions shows the saved chats of this workspace.
+func (m *Model) openSessions() tea.Cmd {
+	m.openSurface(surfaceSessions)
+	m.catalogBusy = true
 	return loadSessionsCmd(m.ctx, m.client)
 }
 
-func (m *Model) openSideOverlay(query string) tea.Cmd {
-	m.paletteOpen = false
-	m.priorFocus, m.focus = m.focus, focusOverlay
-	m.surface = surfaceSideQuestion
-	m.sideAnswer, m.sideLoading, m.overlayError = "", false, ""
-	m.input.Blur()
-	m.overlayInput.Reset()
-	m.overlayInput.Placeholder = "Ask about this chat without taking action"
-	m.layout()
-	if query != "" {
-		m.overlayInput.SetValue(query)
-		m.sideLoading = true
-		return tea.Batch(sideAnswerCmd(m.ctx, m.client, m.session.ID, query), m.startSpinner())
+// switchSession opens another chat. It is the only way to change chats: the
+// old event stream is closed and the new one subscribed, and results still in
+// flight for the old chat are ignored through the epoch.
+func (m *Model) switchSession(session api.Session) tea.Cmd {
+	if m.subscription != nil {
+		m.subscription.Close()
+		m.subscription = nil
 	}
-	return m.overlayInput.Focus()
+	m.endTask()
+	m.sessionEpoch++
+	m.session, m.cursor = session, 0
+	m.queue, m.todos, m.agents = nil, nil, nil
+	m.deltas.text, m.deltas.reasoning = "", ""
+	m.refreshing, m.refreshAgain, m.resync = false, false, false
+	m.pendingInteraction, m.used = "", false
+	m.resetFeed()
+	return tea.Batch(m.closeSurface(), initializeClientCmd(m.ctx, m.client, session.ID, m.sessionEpoch))
 }
 
-func (m *Model) openKryptonOverlay() tea.Cmd {
-	m.paletteOpen = false
-	m.priorFocus, m.focus = m.focus, focusOverlay
-	m.surface = surfaceKrypton
-	m.overlayError = ""
-	m.input.Blur()
-	m.overlayInput.Reset()
-	m.overlayInput.Placeholder = "Type KRYPTON to confirm"
-	m.layout()
-	return m.overlayInput.Focus()
-}
-
-func (m *Model) closeOverlay() tea.Cmd {
-	m.surface = surfaceNone
-	m.overlayTarget = nil
-	m.overlayConfirm, m.overlayForce, m.overlayError = false, false, ""
-	m.sideLoading = false
-	m.overlayInput.Reset()
-	m.overlayInput.Blur()
-	m.layout()
-	return m.restoreFocus()
+func (m *Model) openSideQuestion(query string) tea.Cmd {
+	m.openSurface(surfaceSideQuestion)
+	m.sideAnswer = ""
+	m.overlayInput.Placeholder = "Ask about this chat without taking action"
+	if query == "" {
+		return m.overlayInput.Focus()
+	}
+	m.overlayInput.SetValue(query)
+	m.sideLoading = true
+	return sideAnswerCmd(m.ctx, m.client, m.session.ID, query)
 }
 
 func loadSessionsCmd(ctx context.Context, client api.Client) tea.Cmd {
 	return func() tea.Msg {
 		if client == nil {
-			return sessionsLoadedMsg{err: errors.New("backend is unavailable")}
+			return sessionsLoadedMsg{err: errBackendUnavailable}
 		}
 		sessions, err := client.ListSessions(ctx)
 		return sessionsLoadedMsg{sessions: sessions, err: err}
 	}
 }
 
-func loadConversationCmd(ctx context.Context, client api.Client, session api.Session) tea.Cmd {
-	return func() tea.Msg {
-		if client == nil {
-			return conversationLoadedMsg{session: session, err: errors.New("backend is unavailable")}
-		}
-		snapshot, err := client.GetSession(ctx, session.ID)
-		return conversationLoadedMsg{session: snapshot.Session, messages: snapshot.Messages, err: err}
-	}
-}
-
 func deleteSessionCmd(ctx context.Context, client api.Client, target, current api.Session) tea.Cmd {
 	return func() tea.Msg {
 		if client == nil {
-			return sessionDeletedMsg{err: errors.New("backend is unavailable")}
+			return sessionDeletedMsg{deleted: target, err: errBackendUnavailable}
 		}
 		if err := client.DeleteSession(ctx, target.ID); err != nil {
-			return sessionDeletedMsg{deletedID: target.ID, err: err}
+			return sessionDeletedMsg{deleted: target, err: err}
 		}
 		if target.ID != current.ID {
-			return sessionDeletedMsg{deletedID: target.ID}
+			return sessionDeletedMsg{deleted: target}
 		}
 		next, err := client.CreateSession(ctx, api.CreateSessionRequest{})
-		return sessionDeletedMsg{deletedID: target.ID, session: &next, err: err}
+		return sessionDeletedMsg{deleted: target, next: &next, err: err}
 	}
 }
 
 func sideAnswerCmd(ctx context.Context, client api.Client, sessionID, question string) tea.Cmd {
 	return func() tea.Msg {
 		if client == nil {
-			return sideAnswerMsg{err: errors.New("backend is unavailable")}
+			return sideAnswerMsg{err: errBackendUnavailable}
 		}
 		answer, err := client.AnswerSideQuestion(ctx, api.SideQuestionRequest{SessionID: sessionID, Question: question})
 		return sideAnswerMsg{answer: answer.Answer, err: err}
 	}
 }
 
-func kryptonCmd(ctx context.Context, purge func(context.Context) error, _ string) tea.Cmd {
+func kryptonCmd(ctx context.Context, purge func(context.Context) error) tea.Cmd {
 	return func() tea.Msg {
-		if purge != nil {
-			return kryptonResultMsg{err: purge(ctx)}
+		if purge == nil {
+			return kryptonResultMsg{err: errors.New("workspace purge is unavailable in this frontend")}
 		}
-		return kryptonResultMsg{err: errors.New("workspace purge is unavailable in this frontend")}
+		return kryptonResultMsg{err: purge(ctx)}
 	}
 }
 
-type durableToolCall struct {
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	Arguments json.RawMessage `json:"arguments"`
-	BatchID   string          `json:"-"`
-}
-
-func durableToolCalls(messages []api.Message) map[string]durableToolCall {
-	calls := make(map[string]durableToolCall)
-	for _, message := range messages {
-		batchID := message.ID
-		if batchID == "" {
-			batchID = fmt.Sprintf("message:%d", message.Sequence)
+func loadWorkspaceDiffCmd(ctx context.Context, client api.Client) tea.Cmd {
+	return func() tea.Msg {
+		if client == nil {
+			return workspaceDiffLoadedMsg{err: errBackendUnavailable}
 		}
-		for _, part := range message.Parts {
-			if part.Kind != "assistant_tool_call" {
-				continue
-			}
-			var call durableToolCall
-			if json.Unmarshal(part.Metadata, &call) == nil && call.ID != "" {
-				call.BatchID = batchID
-				calls[call.ID] = call
-			}
-		}
+		diff, err := client.WorkspaceDiff(ctx)
+		return workspaceDiffLoadedMsg{diff: diff.Content, summary: diff.Summary, err: err}
 	}
-	return calls
 }
 
-func (m Model) transcriptFromMessages(messages []api.Message) []transcriptEntry {
-	calls := durableToolCalls(messages)
-	entries := make([]transcriptEntry, 0, len(messages))
-	for _, message := range messages {
-		var text strings.Builder
-		for _, part := range message.Parts {
-			if part.Text != "" {
-				text.WriteString(part.Text)
-			}
-		}
-		content := safeText(text.String())
-		if content == "" && message.Role != "tool" {
+// sessionOptions lists chats that hold a conversation, newest activity first.
+func sessionOptions(sessions []api.Session, current string, now time.Time) []selectors.Option {
+	sessions = append([]api.Session(nil), sessions...)
+	sort.SliceStable(sessions, func(i, j int) bool { return sessions[i].UpdatedAt.After(sessions[j].UpdatedAt) })
+	options := make([]selectors.Option, 0, len(sessions))
+	for _, session := range sessions {
+		if session.MessageCount == 0 {
 			continue
 		}
-		hasToolCalls := false
-		for _, part := range message.Parts {
-			if part.Kind == "assistant_tool_call" {
-				hasToolCalls = true
-				break
-			}
-		}
-		switch message.Role {
-		case "user":
-			entries = append(entries, transcriptEntry{kind: entryUser, content: content})
-		case "assistant":
-			// Narration attached to tool calls is transient activity, not history.
-			if !hasToolCalls && content != "" {
-				entries = append(entries, transcriptEntry{kind: entryAssistant, content: content})
-			}
-		case "tool":
-			tool, callID, artifactID := toolMessageIdentity(message)
-			summary := m.formatToolSummary(tool, "completed", "")
-			arguments := ""
-			if call, ok := calls[callID]; ok {
-				arguments = string(call.Arguments)
-				if summary = m.formatToolSummary(call.Name, "completed", arguments); summary == "" {
-					summary = m.formatToolSummary(tool, "completed", arguments)
-				}
-			}
-			details := toolResultDetails(tool, content)
-			if call, ok := calls[callID]; ok && call.Name != "" {
-				tool = call.Name
-				details = toolResultDetails(tool, content)
-			}
-			entry := transcriptEntry{
-				kind:       entryTool,
-				content:    summary,
-				tool:       tool,
-				toolStatus: "completed",
-				details:    details,
-				arguments:  arguments,
-				toolCallID: callID,
-				artifactID: artifactID,
-			}
-			if call, ok := calls[callID]; ok {
-				entry.toolBatchID = call.BatchID
-			}
-			entries = append(entries, entry)
-		case "system":
-			entries = append(entries, transcriptEntry{kind: entryStatus, content: content})
-		}
+		note := countOf(session.MessageCount, "message") + " · " + formatAge(now.Sub(session.UpdatedAt))
+		options = append(options, selectors.Option{ID: session.ID, Name: session.Name, Description: note, Active: session.ID == current, Deletable: true})
 	}
-	return entries
+	return options
 }
 
-func activityFromMessages(messages []api.Message) []activityEvent {
-	calls := durableToolCalls(messages)
-	items := make([]activityEvent, 0)
-	for _, message := range messages {
-		if message.Role != "tool" {
-			continue
-		}
-		tool, callID, _ := toolMessageIdentity(message)
-		var output strings.Builder
-		for _, part := range message.Parts {
-			if part.Text != "" {
-				output.WriteString(part.Text)
-			}
-		}
-		arguments := ""
-		if call, ok := calls[callID]; ok {
-			arguments = string(call.Arguments)
-			if call.Name != "" {
-				tool = call.Name
-			}
-		}
-		items = append(items, activityEvent{Time: message.CreatedAt, TaskID: callID, Tool: tool, Status: "completed", Arguments: arguments, Output: output.String()})
-	}
-	return items
-}
-
-func toolMessageIdentity(message api.Message) (tool, callID, artifactID string) {
-	tool = "tool"
-	for _, part := range message.Parts {
-		if part.Kind != "tool_result" {
-			continue
-		}
-		artifactID = part.ArtifactID
-		var metadata struct {
-			ToolName   string `json:"tool_name"`
-			ToolCallID string `json:"tool_call_id"`
-		}
-		if json.Unmarshal(part.Metadata, &metadata) == nil {
-			if metadata.ToolName != "" {
-				tool = metadata.ToolName
-			}
-			callID = metadata.ToolCallID
-		}
-	}
-	return tool, callID, artifactID
-}
-
-func (m Model) updateOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	if msg.String() == "esc" || msg.Code == tea.KeyEsc {
-		return m, m.closeOverlay()
-	}
-	switch m.surface {
-	case surfaceSessions:
-		if msg.String() == "enter" || msg.Code == tea.KeyEnter {
-			item, ok := m.overlayList.SelectedItem().(sessionItem)
-			if !ok {
-				return m, nil
-			}
-			m.surface = surfaceNone
-			m.setStatus("Switching to " + item.session.Name + "…")
-			m.layout()
-			return m, loadConversationCmd(m.ctx, m.client, item.session)
-		}
-	case surfaceDeleteSession:
-		if m.overlayConfirm {
-			if msg.String() == "enter" || msg.Code == tea.KeyEnter || msg.String() == "y" {
-				if m.overlayTarget == nil {
-					return m, nil
-				}
-				return m, deleteSessionCmd(m.ctx, m.client, *m.overlayTarget, m.session)
-			}
-			if msg.String() == "n" {
-				m.overlayConfirm, m.overlayTarget = false, nil
-				return m, nil
-			}
-			return m, nil
-		}
-		if msg.String() == "enter" || msg.Code == tea.KeyEnter {
-			item, ok := m.overlayList.SelectedItem().(sessionItem)
-			if ok {
-				selected := item.session
-				m.overlayTarget, m.overlayConfirm = &selected, true
-			}
-			return m, nil
-		}
-
-	case surfaceSideQuestion:
-		if m.sideLoading {
-			return m, nil
-		}
-		if msg.String() == "enter" || msg.Code == tea.KeyEnter {
-			question := strings.TrimSpace(m.overlayInput.Value())
-			if question == "" {
-				m.overlayError = "Ask a question before sending it."
-				return m, nil
-			}
-			m.sideLoading, m.overlayError = true, ""
-			return m, sideAnswerCmd(m.ctx, m.client, m.session.ID, question)
-		}
-		var cmd tea.Cmd
-		m.overlayInput, cmd = m.overlayInput.Update(msg)
-		return m, cmd
-	case surfaceKrypton:
-		if msg.String() == "enter" || msg.Code == tea.KeyEnter {
-			if strings.TrimSpace(m.overlayInput.Value()) != "KRYPTON" {
-				m.overlayError = "Type KRYPTON exactly to confirm workspace-state removal."
-				return m, nil
-			}
-			m.overlayError = ""
-			return m, kryptonCmd(m.ctx, m.purge, m.workspace)
-		}
-		var cmd tea.Cmd
-		m.overlayInput, cmd = m.overlayInput.Update(msg)
-		return m, cmd
-	}
-	var cmd tea.Cmd
-	m.overlayList, cmd = m.overlayList.Update(msg)
-	return m, cmd
-}
-
-func (m Model) overlayView() string {
-	width := max(24, min(m.width-8, 76))
-	switch m.surface {
-	case surfaceSessions:
-		content := m.overlayList.View()
-		if m.overlayError != "" {
-			content += "\n" + m.styles.Warning.Render(m.overlayError)
-		}
-		return components.Card(m.styles.Overlay, width, "", content)
-	case surfaceDeleteSession:
-		if m.overlayConfirm && m.overlayTarget != nil {
-			message := "Delete " + m.overlayTarget.Name + " and its private history?"
-			if m.overlayTarget.ID == m.session.ID {
-				message += " A new empty session will be created."
-			}
-			return components.Card(m.styles.Modal, width, m.styles.Error.Render("DELETE SESSION"), message)
-		}
-		content := m.overlayList.View()
-		if m.overlayError != "" {
-			content += "\n" + m.styles.Warning.Render(m.overlayError)
-		}
-		return components.Card(m.styles.Modal, width, "", content)
-
-	case surfaceSideQuestion:
-		content := []string{m.styles.Muted.Render("Answers use this chat only. No tools or workspace changes."), m.overlayInput.View()}
-		if m.sideLoading {
-			content = append(content, m.spinner.View()+" answering…")
-		}
-		if m.sideAnswer != "" {
-			content = append(content, m.styles.Accent.Render("Answer"), m.styles.Text.Render(m.sideAnswer))
-		}
-		if m.overlayError != "" {
-			content = append(content, m.styles.Error.Render(m.overlayError))
-		}
-		return components.Card(m.styles.Overlay, width, m.styles.Title.Render("SIDE QUESTION"), strings.Join(content, "\n"))
-	case surfaceKrypton:
-		body := "This clears your current session memory and scratchpad.\n\n" + m.overlayInput.View()
-		if m.overlayError != "" {
-			body += "\n" + m.styles.Error.Render(m.overlayError)
-		}
-		return components.Card(m.styles.Modal, width, m.styles.Error.Render("KRYPTON"), body)
+func formatAge(age time.Duration) string {
+	switch {
+	case age < time.Minute:
+		return "just now"
+	case age < time.Hour:
+		return fmt.Sprintf("%dm ago", int(age.Minutes()))
+	case age < 24*time.Hour:
+		return fmt.Sprintf("%dh ago", int(age.Hours()))
 	default:
-		return ""
+		return fmt.Sprintf("%dd ago", int(age.Hours()/24))
 	}
+}
+
+func (m Model) updateDialogResult(msg tea.Msg) (Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case sessionsLoadedMsg:
+		if m.surface != surfaceSessions {
+			return m, nil
+		}
+		m.catalogBusy = false
+		options := sessionOptions(msg.sessions, m.session.ID, time.Now())
+		if msg.err != nil || len(options) == 0 {
+			focus := m.closeSurface()
+			m.hint = "No saved chats in this workspace yet."
+			if msg.err != nil {
+				m.hint = "Could not load chats: " + msg.err.Error()
+			}
+			return m, focus
+		}
+		m.setSelector(selectors.NewSessionSelector(options))
+	case sessionDeletedMsg:
+		if msg.err != nil {
+			m.catalogBusy = false
+			m.overlayError = "Could not delete the chat: " + msg.err.Error()
+			if m.surface != surfaceSessions {
+				m.appendEntry(entryError, m.overlayError)
+			}
+			return m, loadSessionsCmd(m.ctx, m.client)
+		}
+		m.appendEntry(entryStatus, "Deleted "+msg.deleted.Name+".")
+		if msg.next != nil {
+			return m, m.switchSession(*msg.next)
+		}
+		return m, loadSessionsCmd(m.ctx, m.client)
+	case sideAnswerMsg:
+		m.sideLoading = false
+		if msg.err != nil {
+			m.overlayError = msg.err.Error()
+			return m, nil
+		}
+		m.sideAnswer, m.overlayError = msg.answer, ""
+		m.overlayInput.Reset()
+		m.overlayInput.Placeholder = "Ask another side question"
+		if m.surface == surfaceSideQuestion {
+			return m, m.overlayInput.Focus()
+		}
+	case kryptonResultMsg:
+		if msg.err != nil {
+			m.overlayError = msg.err.Error()
+			return m, nil
+		}
+		m.entries, m.printed = nil, 0
+		return m.quit()
+	case workspaceDiffLoadedMsg:
+		switch {
+		case msg.err != nil:
+			m.hint = "Could not load the workspace diff: " + msg.err.Error()
+		case strings.TrimSpace(msg.diff) == "":
+			m.hint = "No uncommitted changes in this workspace."
+		default:
+			m.openSurface(surfaceDiff)
+			m.diffSummary = msg.summary
+			m.diffViewport.SetContent("Rendering diff…")
+			m.diffViewport.GotoTop()
+			diff, ascii := cleanText(msg.diff), m.styles.Ascii
+			return m, func() tea.Msg { return diffRenderedMsg{rendered: rendering.HighlightDiff(diff, ascii)} }
+		}
+	case diffRenderedMsg:
+		if m.surface == surfaceDiff {
+			m.diffViewport.SetContent(strings.ReplaceAll(msg.rendered, "\t", "    "))
+		}
+	case artifactLoadedMsg:
+		m.applyArtifact(msg)
+	}
+	return m, nil
+}
+
+func (m *Model) setSelector(selector selectors.Selector) {
+	m.selector = &selector
+	m.layout()
+}
+
+// updateSelection acts on the picker that is open.
+func (m Model) updateSelection(msg tea.Msg) (Model, tea.Cmd) {
+	surface := m.surface
+	switch msg := msg.(type) {
+	case selectors.DismissedMsg:
+		return m, m.closeSurface()
+	case selectors.EditMsg:
+		if provider, ok := m.providerChoice(msg.ID); ok {
+			return m, m.openCredential(newCustomCredentialEditSetup(provider, m.styles))
+		}
+	case selectors.DeleteMsg:
+		m.selector, m.catalogBusy = nil, true
+		if surface == surfaceSessions {
+			return m, deleteSessionCmd(m.ctx, m.client, api.Session{ID: msg.Option.ID, Name: msg.Option.Name}, m.session)
+		}
+		return m, deleteProviderCmd(m.ctx, m.client, msg.Option.ID)
+	case selectors.SelectedMsg:
+		switch surface {
+		case surfaceSessions:
+			if msg.Option.ID == m.session.ID {
+				return m, m.closeSurface()
+			}
+			return m, m.switchSession(api.Session{ID: msg.Option.ID, Name: msg.Option.Name})
+		case surfaceProvider:
+			return m.selectProvider(msg.Option.ID)
+		case surfaceModel:
+			m.selector, m.catalogBusy = nil, true
+			provider, model := msg.Option.GroupID, msg.Option.ID
+			return m, configureProviderCmd(m.ctx, m.client, api.ConfigureProviderRequest{Provider: &provider, Model: &model}, false)
+		}
+	}
+	return m, nil
+}
+
+func (m Model) updateOverlayKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
+	if keyIs(msg, "esc") {
+		return m, m.closeSurface()
+	}
+	if !keyIs(msg, "enter") {
+		return m.updateFocused(msg)
+	}
+	value := strings.TrimSpace(m.overlayInput.Value())
+	if m.surface == surfaceKrypton {
+		if value != "KRYPTON" {
+			m.overlayError = "Type KRYPTON exactly to confirm workspace-state removal."
+			return m, nil
+		}
+		m.overlayError = ""
+		return m, kryptonCmd(m.ctx, m.purge)
+	}
+	if m.sideLoading {
+		return m, nil
+	}
+	if value == "" {
+		m.overlayError = "Ask a question before sending it."
+		return m, nil
+	}
+	m.sideLoading, m.overlayError = true, ""
+	return m, sideAnswerCmd(m.ctx, m.client, m.session.ID, value)
+}
+
+// scrollViewer moves a full-screen reader.
+func scrollViewer(view *viewport.Model, msg tea.KeyPressMsg, keys ViewerKeyMap) tea.Cmd {
+	switch {
+	case key.Matches(msg, keys.Up):
+		view.ScrollUp(1)
+	case key.Matches(msg, keys.Down):
+		view.ScrollDown(1)
+	case key.Matches(msg, keys.PgUp):
+		view.PageUp()
+	case key.Matches(msg, keys.PgDown):
+		view.PageDown()
+	case key.Matches(msg, keys.Top):
+		view.GotoTop()
+	case key.Matches(msg, keys.Bottom):
+		view.GotoBottom()
+	}
+	return nil
 }

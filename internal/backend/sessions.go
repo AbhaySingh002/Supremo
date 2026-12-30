@@ -98,7 +98,13 @@ func (s *Service) ListSessions(ctx context.Context) ([]api.Session, error) {
 			if err := sessions[i].AttachSurface(ctx, s.store); err != nil {
 				return nil, err
 			}
-			result = append(result, sessionDTO(&sessions[i]))
+			value := sessionDTO(&sessions[i])
+			for _, event := range sessions[i].Events() {
+				if event.Type == sessionlog.EventRunQueued {
+					value.MessageCount++
+				}
+			}
+			result = append(result, value)
 		}
 	}
 	return result, nil

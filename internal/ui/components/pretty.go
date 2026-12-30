@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"charm.land/bubbles/v2/table"
-	"github.com/charmbracelet/x/ansi"
 )
 
 // Pretty turns a tool payload into a display string. Known JSON objects never
@@ -64,7 +63,7 @@ func prettyObject(values map[string]any) string {
 		lines = append(lines, fmt.Sprintf("Diff ready · %d lines", strings.Count(diff, "\n")+1))
 	}
 	if title, ok := values["title"].(string); ok && title != "" {
-		lines = append(lines, "Fetched "+truncate(title, 120))
+		lines = append(lines, "Fetched "+Truncate(title, 120))
 	}
 	if n, ok := asInt(values["status_code"]); ok {
 		lines = append(lines, fmt.Sprintf("HTTP %d", n))
@@ -204,7 +203,7 @@ func renderTable(headers []string, rows [][]string) string {
 		cells := make(table.Row, len(headers))
 		for j := range headers {
 			if j < len(row) {
-				cells[j] = truncate(row[j], 48)
+				cells[j] = Truncate(row[j], 48)
 			}
 		}
 		tableRows[i] = cells
@@ -246,7 +245,7 @@ func compactValue(value any) string {
 	case nil:
 		return ""
 	case string:
-		return truncate(v, 80)
+		return Truncate(v, 80)
 	case float64:
 		if v == float64(int(v)) {
 			return strconv.Itoa(int(v))
@@ -262,7 +261,7 @@ func compactValue(value any) string {
 		}
 		return fmt.Sprintf("%d fields", len(v))
 	default:
-		return truncate(fmt.Sprint(v), 80)
+		return Truncate(fmt.Sprint(v), 80)
 	}
 }
 
@@ -296,16 +295,4 @@ func asInt(value any) (int, bool) {
 
 func baseName(p string) string {
 	return path.Base(strings.TrimRight(strings.TrimSpace(p), "/\\"))
-}
-
-func truncate(value string, limit int) string {
-	if limit <= 0 {
-		return strings.TrimSpace(value)
-	}
-	return ansi.Truncate(strings.TrimSpace(value), limit, "…")
-}
-
-// ToolsTable renders a tool catalog (name, policy, description).
-func ToolsTable(rows [][]string) string {
-	return renderTable([]string{"Tool", "Policy", "Description"}, rows)
 }

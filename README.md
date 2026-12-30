@@ -123,7 +123,8 @@ supremo
 | `/trust [allow]` | View or grant workspace trust |
 | `/diff` | Interactive workspace diff viewer |
 | `/tasks` | Inspect durable tasks, checklists, and plan state |
-| `/session` | List, switch, rename, or create sessions |
+| `/resume` / `/session` | Search, switch, or delete earlier chats |
+| `/new` | Start a new chat |
 | `/rewind` | Revert workspace files to checkpoints |
 | `/doctor` / `/debug` | Verify workspace, tool, and provider connectivity |
 | `/init` | Index workspace guidelines |
@@ -135,11 +136,23 @@ supremo
 | <kbd>@</kbd> | Composer | Fuzzy-attach file or directory |
 | <kbd>/</kbd> | Composer | Open command palette |
 | <kbd>Ctrl</kbd>+<kbd>P</kbd> | Composer | Toggle Plan Mode |
-| <kbd>Ctrl</kbd>+<kbd>M</kbd> | Composer | Cycle approval modes (`batman` ➔ `strict` ➔ `superman`) |
-| <kbd>Ctrl</kbd>+<kbd>R</kbd> | Composer | Search prompt history |
-| <kbd>Space</kbd> | Transcript | Expand or collapse tool batch |
-| <kbd>Esc</kbd> | Global | Cancel, close overlay, or restore focus |
-| <kbd>Ctrl</kbd>+<kbd>C</kbd> | Active Run | Interrupt running task |
+| <kbd>Shift</kbd>+<kbd>Tab</kbd> | Composer | Cycle approval modes (`batman` ➔ `superman` ➔ `strict`) |
+| <kbd>↑</kbd> / <kbd>Ctrl</kbd>+<kbd>R</kbd> | Composer | Recall or search earlier prompts |
+| <kbd>Ctrl</kbd>+<kbd>O</kbd> | Global | Open or close the full transcript with tool output and reasoning |
+| <kbd>Enter</kbd> | Active Run | Queue a message for when the run ends |
+| <kbd>Esc</kbd> | Global | Stop the run or close the open dialog |
+| <kbd>Ctrl</kbd>+<kbd>C</kbd> | Global | Stop the run, clear the prompt, or exit when pressed twice |
+| <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Composer | Suspend to the shell (`fg` returns) |
+
+The conversation is printed into your terminal's own scrollback, so native scrolling, selection, search, and copy work, and the chat stays on screen after you exit.
+
+#### Continue a chat
+
+```sh
+supremo --continue        # reopen the most recent chat in this folder
+supremo --resume          # pick a chat from a list
+supremo --resume <id>     # open one directly
+```
 
 ---
 

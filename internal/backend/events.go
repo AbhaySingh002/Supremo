@@ -152,6 +152,7 @@ func apiEvent(event state.Event) api.Event {
 			Content    string `json:"content"`
 			ToolCallID string `json:"tool_call_id"`
 			ToolName   string `json:"tool_name"`
+			IsError    bool   `json:"is_error"`
 		} `json:"message"`
 	}
 	if json.Unmarshal(event.Payload, &envelope) == nil && len(envelope.Data) > 0 && !sessionEvent {
@@ -159,7 +160,7 @@ func apiEvent(event state.Event) api.Event {
 	}
 	if (event.Type == api.EventUserMessage || event.Type == api.EventAssistantMessage || event.Type == api.EventToolResult) && (len(envelope.Data) == 0 || string(envelope.Data) == "null") {
 		if event.Type == api.EventToolResult {
-			data, _ = json.Marshal(api.ToolResult{Content: envelope.Message.Content, ToolCallID: envelope.Message.ToolCallID, ToolName: envelope.Message.ToolName})
+			data, _ = json.Marshal(api.ToolResult{Content: envelope.Message.Content, ToolCallID: envelope.Message.ToolCallID, ToolName: envelope.Message.ToolName, IsError: envelope.Message.IsError})
 		} else {
 			data, _ = json.Marshal(api.CompletedMessage{Role: envelope.Message.Role, Content: envelope.Message.Content})
 		}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"sort"
 	"strings"
 	"time"
 
@@ -22,7 +21,7 @@ func executeCommandCmd(ctx context.Context, client api.Client, registry *command
 			return result
 		}
 		if client == nil && backendIntent(intent.Kind) {
-			result.err = fmt.Errorf("backend is unavailable")
+			result.err = errBackendUnavailable
 			return result
 		}
 		sessionRequest := api.SessionRequest{SessionID: session.ID}
@@ -161,7 +160,7 @@ func executeCommandCmd(ctx context.Context, client api.Client, registry *command
 func setPlanModeCmd(ctx context.Context, client api.Client, session api.Session, active bool) tea.Cmd {
 	return func() tea.Msg {
 		if client == nil {
-			return commandResultMsg{session: session, input: "/plan", err: fmt.Errorf("backend is unavailable")}
+			return commandResultMsg{session: session, input: "/plan", err: errBackendUnavailable}
 		}
 		updated, err := client.UpdateSession(ctx, api.UpdateSessionRequest{SessionID: session.ID, ExpectedRevision: session.Revision, PlanMode: &active})
 		status := "Plan mode disabled."
@@ -239,6 +238,9 @@ func latestPlanResponse(messages []api.Message) string {
 
 func executeSessionIntent(ctx context.Context, client api.Client, result commandResultMsg) commandResultMsg {
 	args := result.intent.Args
+	if result.intent.Command == "/resume" {
+		args = append([]string{"switch"}, args...)
+	}
 	if len(args) == 0 || args[0] == "list" {
 		items, err := client.ListSessions(ctx)
 		result.err = err
@@ -268,9 +270,12 @@ func executeSessionIntent(ctx context.Context, client api.Client, result command
 		result.output = "Created chat session " + created.Name + "."
 		return result
 	}
+	if len(args) < 2 {
+		result.err = fmt.Errorf("usage: /resume <session-id>")
+		return result
+	}
 	snapshot, err := client.GetSession(ctx, args[1])
-	result.session, result.snapshot, result.err, result.switchSession = snapshot.Session, &snapshot, err, err == nil
-	result.output = "Switched to chat session " + snapshot.Session.ID + "."
+	result.session, result.err, result.switchSession = snapshot.Session, err, err == nil
 	return result
 }
 
@@ -308,7 +313,7 @@ func executeModeIntent(ctx context.Context, client api.Client, result commandRes
 		}
 	}
 	updated, err := client.UpdateSession(ctx, api.UpdateSessionRequest{SessionID: result.session.ID, ExpectedRevision: result.session.Revision, ApprovalMode: &mode})
-	result.session, result.err, result.output = updated, err, approvalModeStatus(mode)
+	result.session, result.err, result.output = updated, err, "Now: "+approvalModeLabel(mode)+"."
 	return result
 }
 
@@ -400,28 +405,6 @@ func formatHealth(report api.HealthReport) string {
 	return strings.TrimSpace(out.String())
 }
 
-func formatModels(value api.InitializeResult) string {
-	var models []api.Model
-	for _, provider := range value.Providers {
-		if provider.ID == strings.SplitN(value.Provider, ":", 2)[0] {
-			models = provider.Models
-		}
-	}
-	sort.Slice(models, func(i, j int) bool { return models[i].ID < models[j].ID })
-	if len(models) == 0 {
-		return "No cached models. Run /models refresh after configuring a key."
-	}
-	var out strings.Builder
-	for _, model := range models {
-		fmt.Fprintf(&out, "- %s", model.ID)
-		if model.ContextLength > 0 {
-			fmt.Fprintf(&out, " (context %d)", model.ContextLength)
-		}
-		out.WriteByte('\n')
-	}
-	return strings.TrimSpace(out.String())
-}
-
 func formatModelCatalog(value api.ModelCatalog) string {
 	var out strings.Builder
 	for _, provider := range value.Providers {
@@ -473,4 +456,12 @@ func onOff(value bool) string {
 		return "on"
 	}
 	return "off"
+}
+
+// planWorkflowOutput is deliberately based on the renderer's stable heading,
+// not the command spelling: /plan, /plan show, and a resumed plan can all
+// return the same durable blueprint.
+func planWorkflowOutput(output string) bool {
+	output = strings.TrimSpace(output)
+	return strings.HasPrefix(output, "# Plan:") || strings.Contains(output, "\n# Plan:")
 }

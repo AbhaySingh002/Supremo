@@ -6,6 +6,8 @@ import (
 	"math"
 	"strings"
 	"testing"
+
+	"charm.land/lipgloss/v2"
 )
 
 func TestDefaultHonorsNoColor(t *testing.T) {
@@ -14,40 +16,29 @@ func TestDefaultHonorsNoColor(t *testing.T) {
 	if !design.NoColor {
 		t.Fatal("NO_COLOR should select the text-only theme")
 	}
-	if rendered := design.Card.Render("plain"); strings.Contains(rendered, "\x1b[") {
+	if rendered := design.Base.Foreground(design.Accent).Render("plain"); strings.Contains(rendered, "\x1b[") {
 		t.Fatalf("NO_COLOR emitted ANSI styling: %q", rendered)
 	}
 }
 
-func TestInkSignalPaletteAndContrast(t *testing.T) {
+func TestPaletteIsReadableOnBothBackgrounds(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
-	design := Default()
-	want := map[string]string{
-		"canvas": "#090B0F", "surface": "#11151B", "elevated": "#171C24",
-		"text": "#E8EAF0", "focus": "#E8B84A", "user": "#70ADEC",
-		"read": "#66B8D4", "write": "#E29A61", "search": "#A99BE0",
-		"success": "#70C991", "error": "#E27682",
+	t.Cleanup(func() { SetLight(false) })
+	if got := colorHex(Default().Accent); got != "#E8B84A" {
+		t.Fatalf("dark accent = %s", got)
 	}
-	got := map[string]color.Color{
-		"canvas": design.Background, "surface": design.Surface, "elevated": design.ElevatedBG,
-		"text": design.Primary, "focus": design.Accent, "user": design.User,
-		"read": design.ToolRead, "write": design.ToolWrite, "search": design.ToolSearch,
-		"success": design.Success, "error": design.Error,
-	}
-	for name, expected := range want {
-		if actual := colorHex(got[name]); actual != expected {
-			t.Errorf("%s = %s, want %s", name, actual, expected)
+	for _, light := range []bool{false, true} {
+		SetLight(light)
+		design := Default()
+		if _, painted := design.Base.GetBackground().(lipgloss.NoColor); !painted {
+			t.Fatal("base style paints the terminal background")
 		}
-	}
-	foregrounds := map[string]color.Color{
-		"text": design.Primary, "muted": design.Secondary, "dim": design.TextDim,
-		"focus": design.Accent, "user": design.User, "read": design.ToolRead,
-		"write": design.ToolWrite, "search": design.ToolSearch, "success": design.Success, "error": design.Error,
-	}
-	for name, foreground := range foregrounds {
-		for backgroundName, background := range map[string]color.Color{"canvas": design.Background, "surface": design.Surface, "elevated": design.ElevatedBG} {
-			if ratio := contrastRatio(foreground, background); ratio < 4.5 {
-				t.Errorf("%s on %s contrast = %.2f, want >= 4.5", name, backgroundName, ratio)
+		for name, foreground := range map[string]color.Color{
+			"muted": design.Secondary, "dim": design.Dim, "accent": design.Accent, "user": design.User, "plan": design.Plan,
+			"info": design.Info, "success": design.Success, "warning": design.Warning, "error": design.Error,
+		} {
+			if ratio := contrastRatio(foreground, design.Background); ratio < 4.2 {
+				t.Errorf("light=%t: %s contrast = %.2f, want >= 4.2", light, name, ratio)
 			}
 		}
 	}

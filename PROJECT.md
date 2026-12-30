@@ -42,7 +42,8 @@ one-shot CLI -> app.AgentAPI -------------------------------┤
 | `internal/parser` | Turn progress, `<status>` tag extraction, and structured model response parsing |
 | `internal/capabilities` | Plan guards, observation reuse, and repeat-call feedback |
 | `internal/selfupdate` | `supremo update`: latest-release lookup, checksum verification, and in-place binary replacement |
-| `internal/ui` | Bubble Tea frontend state, API intents, rendering, selectors, and local terminal actions |
+| `internal/ui` | Bubble Tea frontend state, API intents, scrollback printing, rendering, and local terminal actions |
+| `internal/ui/components`, `internal/ui/selectors` | Shared building blocks: menu rows, cards, text inputs, line fitting, and the one searchable picker behind chats, providers, and models |
 
 ## Scenario paths
 
@@ -50,6 +51,8 @@ one-shot CLI -> app.AgentAPI -------------------------------┤
 | --- | --- |
 | Start the TUI | `cmd/supremo` verifies workspace trust via `security.TrustStore`, prompts if untrusted, starts `backend.Service`, opens a session, and passes `api.Client` to `ui.New` |
 | Untrusted workspace | In restricted mode, repository instruction loading (`SUPREMO.md`/`AGENTS.md`) is gated and tool permissions are restricted until trust is granted via `/trust allow` |
+| Show the conversation | The TUI draws inline. Each settled entry is printed once to the terminal's scrollback; only the running step and the composer are redrawn. `ctrl+o` and `/diff` use the alternate screen |
+| Switch chats | `--continue`, `--resume [id]`, `/resume`, `/new`, and deleting the open chat all go through one path that closes the old event stream and subscribes the new chat |
 | Submit a prompt | The backend stores an idempotent queued run; the session worker records run start/end around `RuntimeManager.Run` |
 | Build a provider request | The agent asks `context.Compiler` to prepare a request, freezes and hashes the exact envelope, resolves pressure, commits the manifest, records the prompt artifact, then calls the provider |
 | Reach a context limit | The agent prunes oversized tool output or compacts the oldest safe prefix, appends a surface replacement, and rebuilds from durable state |
@@ -71,6 +74,7 @@ one-shot CLI -> app.AgentAPI -------------------------------┤
 - A session serializes its turns; separate sessions and child agents may run concurrently
 - Tool parallelism is opt-in and bounded; durable observations remain model-ordered
 - Shared-workspace writes rely on filesystem locks and CAS, not agent ownership claims
+- Transcript entries are append-only in the TUI; a session reload updates metadata and never replaces streamed text
 - Frontends send API intents and render state; they do not mutate core runtime state directly
 - Credentials never appear in API responses, durable events, logs, or transcript history
 

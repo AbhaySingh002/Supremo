@@ -1,9 +1,7 @@
 package ui
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -15,40 +13,48 @@ import (
 )
 
 type artifactLoadedMsg struct {
-	sessionID string
-	index     int
-	artifact  api.Artifact
-	err       error
+	epoch    int
+	hash     string
+	artifact api.Artifact
+	err      error
 }
 
-func loadArtifactCmd(ctx context.Context, client api.Client, sessionID string, index int, hash string) tea.Cmd {
-	return func() tea.Msg {
-		if client == nil {
-			return artifactLoadedMsg{sessionID: sessionID, index: index, err: errors.New("evidence is unavailable")}
+// loadMissingDetails fetches retained output for rows whose result was too
+// large to keep in the conversation.
+func (m Model) loadMissingDetails() tea.Cmd {
+	var cmds []tea.Cmd
+	for _, entry := range m.entries {
+		if entry.kind != entryTool || entry.artifactID == "" || strings.TrimSpace(entry.details) != "" {
+			continue
 		}
-		artifact, err := client.GetArtifact(ctx, api.ArtifactRequest{Hash: hash})
-		return artifactLoadedMsg{sessionID: sessionID, index: index, artifact: artifact, err: err}
+		ctx, client, hash, epoch := m.ctx, m.client, entry.artifactID, m.sessionEpoch
+		cmds = append(cmds, func() tea.Msg {
+			if client == nil {
+				return artifactLoadedMsg{epoch: epoch, hash: hash, err: errBackendUnavailable}
+			}
+			artifact, err := client.GetArtifact(ctx, api.ArtifactRequest{Hash: hash})
+			return artifactLoadedMsg{epoch: epoch, hash: hash, artifact: artifact, err: err}
+		})
 	}
+	return tea.Batch(cmds...)
 }
 
-func (m Model) latestArtifactIndex() int {
-	for index := len(m.entries) - 1; index >= 0; index-- {
-		if m.entries[index].artifactID != "" {
-			return index
+func (m *Model) applyArtifact(msg artifactLoadedMsg) {
+	if msg.epoch != m.sessionEpoch {
+		return
+	}
+	for i := range m.entries {
+		entry := &m.entries[i]
+		if entry.kind != entryTool || entry.artifactID != msg.hash {
+			continue
+		}
+		entry.details = evidenceTextForTool(entry.tool, msg.artifact)
+		if msg.err != nil {
+			entry.details = "Could not load retained evidence: " + msg.err.Error()
 		}
 	}
-	return -1
-}
-
-func (m Model) latestArtifactID() string {
-	if index := m.latestArtifactIndex(); index >= 0 {
-		return m.entries[index].artifactID
-	}
-	return ""
-}
-
-func evidenceText(artifact api.Artifact) string {
-	return evidenceTextForTool("", artifact)
+	m.resetFeed()
+	m.dirty = true
 }
 
 func evidenceTextForTool(tool string, artifact api.Artifact) string {

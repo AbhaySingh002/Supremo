@@ -107,3 +107,41 @@ func TestParseCLIUpdateIsASubcommandNotAPrompt(t *testing.T) {
 		}
 	}
 }
+
+func TestResumeWithoutAnIDOpensThePicker(t *testing.T) {
+	for _, args := range [][]string{{"--resume"}, {"-r"}, {"--resume", "--debug"}, {"--debug", "-r"}} {
+		rest, pick := splitBareResume(args)
+		if !pick || len(rest) != len(args)-1 {
+			t.Errorf("%v: pick=%t rest=%v", args, pick, rest)
+		}
+	}
+	if rest, pick := splitBareResume([]string{"--resume", "id", "--debug"}); pick || len(rest) != 3 {
+		t.Errorf("explicit ID was taken for the picker: %v", rest)
+	}
+	for _, args := range [][]string{{"--continue", "--resume", "id"}, {"--session", "a", "-c"}, {"--resume", "--prompt", "hi"}} {
+		if _, err := parseCLI(args, os.Stdin); err == nil {
+			t.Errorf("%v should be rejected", args)
+		}
+	}
+}
+
+func TestContinueOpensTheLatestUsedChat(t *testing.T) {
+	root := t.TempDir()
+	if _, err := openSession(root, cliOptions{latest: true}); err == nil {
+		t.Fatal("--continue without an earlier chat should fail")
+	}
+	used, err := agent.NewSession(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := used.Rename(root, "Used chat"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agent.NewSession(root); err != nil { // newer, but never prompted
+		t.Fatal(err)
+	}
+	got, err := openSession(root, cliOptions{latest: true})
+	if err != nil || got.ID != used.ID {
+		t.Fatalf("--continue opened %#v, %v; want %s", got, err, used.ID)
+	}
+}

@@ -8,7 +8,6 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	zone "github.com/lrstanley/bubblezone"
 
 	"github.com/AbhaySingh002/supremo/internal/api"
 	"github.com/AbhaySingh002/supremo/internal/ui/components"
@@ -44,27 +43,10 @@ type PlanQuestionModel struct {
 
 // NewPlanQuestionModel creates a new PlanQuestion sub-model.
 func NewPlanQuestionModel(request api.QuestionRequest, st rendering.Styles, width int) *PlanQuestionModel {
-	input := textinput.New()
-	input.Prompt = "> "
-	input.Placeholder = "Type custom answer…"
-	input.SetWidth(56)
-	styles := input.Styles()
-	styles.Focused.Prompt = st.Accent
-	styles.Focused.Text = st.Text
-	styles.Focused.Placeholder = st.Muted
-	styles.Cursor.Blink = true
-	if !st.Ascii {
-		styles.Cursor.Color = st.Accent.GetForeground()
-	} else {
-		styles.Cursor.Color = nil
-	}
-	input.SetStyles(styles)
-
+	input := components.NewTextInput("> ", "Type custom answer…", 56)
 	body := viewport.New(viewport.WithWidth(max(20, width-12)), viewport.WithHeight(8))
 	body.FillHeight = false
 	body.SoftWrap = false
-	body.MouseWheelEnabled = true
-	body.MouseWheelDelta = 2
 
 	m := &PlanQuestionModel{
 		request: request,
@@ -142,17 +124,11 @@ func (m *PlanQuestionModel) advanceQuestion() tea.Cmd {
 	return nil
 }
 
-// Update handles keyboard and mouse navigation for Plan Mode decisions.
+// Update handles keyboard navigation for Plan Mode decisions.
 func (m *PlanQuestionModel) Update(msg tea.Msg) (*PlanQuestionModel, tea.Cmd) {
 	if len(m.request.Questions) == 0 {
 		return m, nil
 	}
-	if _, ok := msg.(tea.MouseWheelMsg); ok {
-		var cmd tea.Cmd
-		m.body, cmd = m.body.Update(msg)
-		return m, cmd
-	}
-
 	keyMsg, ok := msg.(tea.KeyPressMsg)
 	if !ok {
 		return m, nil
@@ -271,15 +247,15 @@ func (m *PlanQuestionModel) View(width, height int) string {
 	}
 	m.resize(width, height)
 	total := len(m.request.Questions)
-	badge := m.styles.PlanQuestion.Render(fmt.Sprintf("PLAN DECISION [%d/%d]", m.question+1, total))
+	badge := m.styles.Warning.Bold(true).Render(fmt.Sprintf("PLAN DECISION [%d/%d]", m.question+1, total))
 	footer := m.footerView()
 	content := strings.Join([]string{badge, m.body.View(), footer}, "\n\n")
-	return components.Card(m.styles.PlanModal, m.boxWidth, "", content)
+	return components.Card(m.styles.Overlay, m.boxWidth, "", content)
 }
 
 func (m *PlanQuestionModel) resize(width, height int) {
 	boxWidth := min(max(36, width-8), 76)
-	innerWidth := max(16, boxWidth-m.styles.PlanModal.GetHorizontalFrameSize())
+	innerWidth := max(16, boxWidth-m.styles.Overlay.GetHorizontalFrameSize())
 	availableHeight := max(1, height)
 	sizeChanged := boxWidth != m.boxWidth || innerWidth != m.width || availableHeight != m.height
 	m.boxWidth, m.width, m.height = boxWidth, innerWidth, availableHeight
@@ -288,7 +264,7 @@ func (m *PlanQuestionModel) resize(width, height int) {
 	m.refreshBody()
 
 	footerHeight := lipgloss.Height(m.footerView())
-	available := max(1, m.height-m.styles.PlanModal.GetVerticalFrameSize()-1-footerHeight-2)
+	available := max(1, m.height-m.styles.Overlay.GetVerticalFrameSize()-1-footerHeight-2)
 	m.body.SetHeight(min(max(1, m.body.TotalLineCount()), available))
 	if sizeChanged {
 		m.ensureOptionVisible()
@@ -318,39 +294,32 @@ func (m *PlanQuestionModel) refreshBody() {
 		return lineRange{start: start, end: max(start, len(lines)-1)}
 	}
 
-	appendBlock(m.styles.PlanTitle.Width(m.width).Render(question.Question))
+	appendBlock(m.styles.Title.Width(m.width).Render(question.Question))
 	if question.Detail != "" {
-		appendBlock(m.styles.PlanSubtitle.Width(m.width).Render(question.Detail))
+		appendBlock(m.styles.Muted.Width(m.width).Render(question.Detail))
 	}
 	m.optionLines = make([]lineRange, 0, len(question.Options))
 	for index, option := range question.Options {
 		indicator := "  "
 		if index == m.option {
-			indicator = "● "
-			if m.styles.Ascii {
-				indicator = "> "
-			}
+			indicator = m.styles.Glyph("❯ ", "> ")
 		} else if m.answers[question.ID] == option.Label {
-			indicator = "✓ "
-			if m.styles.Ascii {
-				indicator = "* "
-			}
+			indicator = m.styles.Glyph("✓ ", "* ")
 		}
 		label := fmt.Sprintf("%s%d. %s", indicator, index+1, option.Label)
 		if strings.Contains(strings.ToLower(option.Description), "recommended") {
-			label += "  " + m.styles.PlanOptionRecommended.Render("RECOMMENDED")
+			label += "  " + m.styles.Success.Render("RECOMMENDED")
 		}
 		var row string
 		if index == m.option {
-			row = m.styles.PlanOptionSelected.Width(m.width).Render(label)
+			row = m.styles.Selected.Width(m.width).Render(label)
 		} else {
-			row = m.styles.PlanOptionKey.Render(fmt.Sprintf("%s%d. ", indicator, index+1)) + m.styles.Text.Render(option.Label)
+			row = m.styles.Accent.Render(fmt.Sprintf("%s%d. ", indicator, index+1)) + m.styles.Text.Render(option.Label)
 		}
 		if option.Description != "" {
-			description := m.styles.PlanTradeoff.Width(max(8, m.width-4)).Render(option.Description)
+			description := m.styles.Muted.Width(max(8, m.width-4)).Render(option.Description)
 			row += "\n    " + strings.ReplaceAll(description, "\n", "\n    ")
 		}
-		row = zone.Mark(fmt.Sprintf("plan-option-%d", index), row)
 		m.optionLines = append(m.optionLines, appendBlock(row))
 	}
 	m.body.SetContentLines(lines)

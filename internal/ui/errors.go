@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"charm.land/lipgloss/v2"
+	"github.com/AbhaySingh002/supremo/internal/ui/components"
 )
 
 // urlCredentialPattern matches scheme://userinfo@ so credentials embedded in
@@ -134,21 +134,13 @@ func sanitizeErrorText(raw string) string {
 
 func (m Model) formatUserError(raw string, width int) string {
 	info := parseUserError(raw)
-	header := "  " + m.styles.ToolFailure.Render(m.glyph("✗", "!")) + " " + m.styles.Error.Render(info.Title)
-	if info.Explanation == "" && info.Action == "" {
-		return header
-	}
-	var lines []string
+	lines := []string{m.styles.Error.Render(info.Title)}
 	if info.Explanation != "" {
 		lines = append(lines, m.styles.Muted.Render(info.Explanation))
 	}
 	if info.Action != "" {
-		lines = append(lines, m.styles.Assistant.Render("next  ")+m.styles.Muted.Render(info.Action))
+		lines = append(lines, m.styles.Text.Render("Next: ")+m.styles.Muted.Render(info.Action))
 	}
-	border := lipgloss.NormalBorder()
-	if m.styles.Ascii {
-		border = lipgloss.ASCIIBorder()
-	}
-	content := strings.Join(append([]string{header}, lines...), "\n")
-	return m.styles.Text.Border(border, false, false, false, true).BorderForeground(m.styles.Error.GetForeground()).PaddingLeft(1).Width(max(24, min(width-2, 88))).Render(content)
+	marker := m.styles.Error.Render(m.styles.Glyph("✗", "X")) + " "
+	return components.Hang(marker, components.Wrap(strings.Join(lines, "\n"), max(1, min(width, 100)-2)))
 }

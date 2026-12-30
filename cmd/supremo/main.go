@@ -105,8 +105,9 @@ func main() {
 		return
 	}
 	model := ui.New(application.Backend, application.Workspace, session.ID, ui.Options{
-		Context: ctx, Shutdown: shutdown, Debug: options.debug,
-		Trusted: application.Trusted,
+		Context: ctx, Debug: options.debug, Version: version,
+		Trusted:     application.Trusted,
+		PickSession: options.pick,
 		TrustWorkspace: func() error {
 			return application.TrustWorkspace()
 		},
@@ -122,9 +123,20 @@ func main() {
 	signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(interrupts)
 	go forwardInterrupts(ctx, program, interrupts)
-	if _, err := program.Run(); err != nil && !errors.Is(err, tea.ErrProgramKilled) && !errors.Is(err, context.Canceled) {
+	final, err := program.Run()
+	if err != nil && !errors.Is(err, tea.ErrProgramKilled) && !errors.Is(err, context.Canceled) {
 		fmt.Fprintf(os.Stderr, "Supremo stopped: %v\n", err)
 		logging.Error("TUI program error: %v", err)
+	}
+	if final, ok := final.(ui.Model); ok {
+		if last, used := final.Session(); used {
+			fmt.Printf("\nResume this chat with: supremo --resume %s\n", last.ID)
+		} else if options.session == "" && options.resume == "" && !options.latest && last.ID == session.ID {
+			// An unused chat would only clutter the session list.
+			if err := application.Backend.DeleteSession(ctx, session.ID); err != nil {
+				logging.Warn("could not remove unused session: %v", err)
+			}
+		}
 	}
 	logging.Info("Supremo normal shutdown")
 }
@@ -140,6 +152,8 @@ type cliOptions struct {
 	prompt    string
 	session   string
 	resume    string
+	latest    bool // continue the most recent chat
+	pick      bool // choose the chat to resume from a list
 	plan      bool
 	approve   bool
 	overrides providers.RuntimeOverrides
@@ -177,13 +191,17 @@ func parseCLI(args []string, stdin *os.File) (cliOptions, error) {
 	flags.StringVar(&options.prompt, "prompt", "", "run one prompt and print the response")
 	flags.StringVar(&options.prompt, "p", "", "run one prompt and print the response")
 	flags.StringVar(&options.session, "session", "", "explicit session ID; creates it when absent")
-	flags.StringVar(&options.resume, "resume", "", "resume an existing session ID")
+	flags.StringVar(&options.resume, "resume", "", "resume a chat by ID, or pick one when no ID is given")
+	flags.StringVar(&options.resume, "r", "", "resume a chat by ID, or pick one when no ID is given")
+	flags.BoolVar(&options.latest, "continue", false, "continue the most recent chat")
+	flags.BoolVar(&options.latest, "c", false, "continue the most recent chat")
 	flags.BoolVar(&options.plan, "plan", false, "research and prepare a durable plan in one-shot mode")
 	flags.BoolVar(&options.approve, "approve", false, "allow tools in one-shot mode")
 	flags.StringVar(&options.overrides.Provider, "provider", "", "provider for this run")
 	flags.StringVar(&options.overrides.Model, "model", "", "model for this run")
 	flags.StringVar(&options.overrides.Endpoint, "endpoint", "", "endpoint for this run")
 	flags.StringVar(&options.overrides.APIKey, "api-key", "", "API key for this run")
+	args, options.pick = splitBareResume(args)
 	if err := flags.Parse(args); err != nil {
 		return cliOptions{}, err
 	}
@@ -196,10 +214,16 @@ func parseCLI(args []string, stdin *os.File) (cliOptions, error) {
 		}
 		return options, nil
 	}
-	if options.session != "" && options.resume != "" {
-		return cliOptions{}, errors.New("use either --session or --resume")
+	selected := 0
+	for _, chosen := range []bool{options.session != "", options.resume != "", options.latest, options.pick} {
+		if chosen {
+			selected++
+		}
 	}
-	if options.serve && (options.session != "" || options.resume != "" || options.plan || options.approve || options.prompt != "" || len(flags.Args()) > 0) {
+	if selected > 1 {
+		return cliOptions{}, errors.New("use only one of --session, --resume, or --continue")
+	}
+	if options.serve && (selected > 0 || options.plan || options.approve || options.prompt != "" || len(flags.Args()) > 0) {
 		return cliOptions{}, errors.New("serve accepts only --listen, --debug, and runtime configuration flags")
 	}
 	if options.prompt != "" && len(flags.Args()) > 0 {
@@ -218,8 +242,25 @@ func parseCLI(args []string, stdin *os.File) (cliOptions, error) {
 			return cliOptions{}, errors.New("stdin did not contain a prompt")
 		}
 	}
+	if options.pick && options.prompt != "" {
+		return cliOptions{}, errors.New("--resume needs a session ID when a prompt is given")
+	}
 	applyEnvironmentOverrides(&options)
 	return options, nil
+}
+
+// splitBareResume removes a trailing or valueless --resume, which asks for the
+// chat picker, since the flag package requires a value.
+func splitBareResume(args []string) ([]string, bool) {
+	for i, arg := range args {
+		if arg != "--resume" && arg != "-resume" && arg != "-r" && arg != "--r" {
+			continue
+		}
+		if i == len(args)-1 || strings.HasPrefix(args[i+1], "-") {
+			return append(append([]string(nil), args[:i]...), args[i+1:]...), true
+		}
+	}
+	return args, false
 }
 
 func openSession(root string, options cliOptions) (*agent.Session, error) {
@@ -229,7 +270,33 @@ func openSession(root string, options cliOptions) (*agent.Session, error) {
 	if options.session != "" {
 		return agent.LoadOrCreateSession(root, options.session)
 	}
+	if options.latest {
+		return latestSession(root)
+	}
 	return agent.NewSession(root)
+}
+
+// latestSession loads the chat with the newest activity. Chats that never
+// received a prompt still need a name and are skipped.
+func latestSession(root string) (*agent.Session, error) {
+	sessions, err := agent.ListSessions(root)
+	if err != nil {
+		return nil, err
+	}
+	var latest *agent.Session
+	for i := range sessions {
+		candidate := &sessions[i]
+		if candidate.NeedsName || candidate.Origin == "subagent" {
+			continue
+		}
+		if latest == nil || candidate.UpdatedAt.After(latest.UpdatedAt) {
+			latest = candidate
+		}
+	}
+	if latest == nil {
+		return nil, errors.New("no earlier chat in this workspace")
+	}
+	return agent.LoadSession(root, latest.ID)
 }
 
 func isTerminal(file *os.File) bool {
@@ -333,7 +400,8 @@ func printUsage(output io.Writer) {
 	fmt.Fprintln(output, "       echo 'prompt' | supremo [flags]")
 	fmt.Fprintln(output, "       supremo serve [--listen 127.0.0.1:0]")
 	fmt.Fprintln(output, "       supremo update [--check]")
-	fmt.Fprintln(output, "\nOne-shot flags: --prompt/-p, --session, --resume, --plan, --approve")
+	fmt.Fprintln(output, "\nChats: --continue/-c (most recent), --resume/-r [id] (pick one, or open it by ID), --session <id>")
+	fmt.Fprintln(output, "One-shot flags: --prompt/-p, --plan, --approve; combine with --continue or --resume <id>")
 	fmt.Fprintln(output, "Runtime configuration: --provider, --model, --endpoint, --api-key")
 	fmt.Fprintln(output, "Precedence: flags > SUPREMO_PROVIDER/MODEL/ENDPOINT/API_KEY > saved configuration > defaults.")
 	fmt.Fprintln(output, "Without --approve, mutating actions are dry-run only. --plan performs research and prepares a plan; it never executes it.")

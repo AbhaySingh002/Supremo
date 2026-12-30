@@ -10,30 +10,26 @@ import (
 )
 
 func TestProviderSelectorUsesRegisteredChoices(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	model := newTestModel(api.Session{ID: "provider-registry"}, ctx, cancel)
+	model := newUITest(t, 100, 30).m
 	model.providers = []api.Provider{{ID: "custom", Name: "Custom Provider", Configured: true}, {ID: "endpoint-only", Name: "Endpoint Only"}}
 	model.openProviderSelector()
-	selected, ok := model.providerSelector.Selected()
+	selected, ok := model.selector.Selected()
 	if !ok || selected.ID != "custom" || selected.Name != "Custom Provider" {
 		t.Fatalf("selector = %#v, found=%t", selected, ok)
 	}
-	if view := model.providerSelector.View().Content; view == "" || !strings.Contains(view, "Endpoint Only") {
+	if view := model.selector.View(); view == "" || !strings.Contains(view, "Endpoint Only") {
 		t.Fatalf("provider selector view = %q", view)
 	}
 }
 
 func TestProviderSelectorAddsCustomOpenAICompatibleChoice(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	model := newTestModel(api.Session{ID: "custom-provider"}, ctx, cancel)
+	model := newUITest(t, 100, 30).m
 	model.providers = []api.Provider{{ID: "openai", Name: "OpenAI", Configured: true}}
 	model.openProviderSelector()
-	if view := model.providerSelector.View().Content; !strings.Contains(view, "Custom OpenAI-compatible") {
+	if view := model.selector.View(); !strings.Contains(view, "Custom OpenAI-compatible") {
 		t.Fatalf("provider selector is missing custom choice: %q", view)
 	}
-	updated, cmd := model.Update(selectors.ProviderSelectedMsg{ID: customProviderID})
+	updated, cmd := model.Update(selectors.SelectedMsg{Option: selectors.Option{ID: customProviderID}})
 	model = updated.(Model)
 	if cmd == nil || model.surface != surfaceCredential || model.credential == nil || !model.credential.custom || model.credential.step != credentialName {
 		t.Fatalf("custom credential flow = %#v", model.credential)
@@ -41,7 +37,7 @@ func TestProviderSelectorAddsCustomOpenAICompatibleChoice(t *testing.T) {
 }
 
 func TestCustomCredentialSetupBuildsNamedOpenAICompatibleRoute(t *testing.T) {
-	setup := newCustomCredentialSetup(newTestModel(api.Session{}, context.Background(), func() {}).styles)
+	setup := newCustomCredentialSetup(newUITest(t, 100, 30).m.styles)
 	setup.name.SetValue("Ollama")
 	setup.endpoint.SetValue("http://localhost:11434/v1")
 	setup.model.SetValue("llama3.2")
@@ -60,7 +56,7 @@ func TestCustomCredentialSetupBuildsNamedOpenAICompatibleRoute(t *testing.T) {
 }
 
 func TestCustomCredentialEditPreFillsValues(t *testing.T) {
-	styles := newTestModel(api.Session{}, context.Background(), func() {}).styles
+	styles := newUITest(t, 100, 30).m.styles
 	provider := api.Provider{
 		ID:       "openai-compatible:omniroute",
 		Name:     "omniroute (Custom)",
@@ -120,7 +116,7 @@ func TestProviderDeleteCommand(t *testing.T) {
 }
 
 func TestCustomProviderRetainedInOptionsWhenNotActive(t *testing.T) {
-	model := newTestModel(api.Session{}, context.Background(), func() {})
+	model := newUITest(t, 100, 30).m
 	model.provider = "gemini" // Active provider is gemini!
 	model.providers = []api.Provider{
 		{ID: "gemini", Name: "Google Gemini", Configured: true},

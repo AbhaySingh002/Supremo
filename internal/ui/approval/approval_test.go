@@ -8,14 +8,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	zone "github.com/lrstanley/bubblezone"
 
 	"github.com/AbhaySingh002/supremo/internal/ui/approval"
 	"github.com/AbhaySingh002/supremo/internal/ui/rendering"
 )
 
 func TestApprovalModelAllowDenyEditAuto(t *testing.T) {
-	zone.NewGlobal()
 	st := rendering.NewStyles()
 	model := approval.NewApprovalModel("execute_command", `execute_command {"command":"rm","-rf","tmp"}`, st)
 

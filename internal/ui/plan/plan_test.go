@@ -8,7 +8,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-	zone "github.com/lrstanley/bubblezone"
 
 	"github.com/AbhaySingh002/supremo/internal/api"
 	"github.com/AbhaySingh002/supremo/internal/ui/plan"
@@ -16,7 +15,6 @@ import (
 )
 
 func TestPlanQuestionModelNavigationAndCustomAnswer(t *testing.T) {
-	zone.NewGlobal()
 	st := rendering.NewStyles()
 	req := api.QuestionRequest{
 		Questions: []api.Question{
@@ -73,7 +71,6 @@ func TestPlanQuestionModelNavigationAndCustomAnswer(t *testing.T) {
 }
 
 func TestPlanQuestionIsHeightBoundedAndScrollable(t *testing.T) {
-	zone.NewGlobal()
 	options := make([]api.QuestionOption, 12)
 	for i := range options {
 		options[i] = api.QuestionOption{Label: fmt.Sprintf("Option %d", i+1), Description: strings.Repeat("wrapped tradeoff ", 6)}
@@ -87,11 +84,11 @@ func TestPlanQuestionIsHeightBoundedAndScrollable(t *testing.T) {
 		t.Fatalf("plan view height = %d, want <= 12\n%s", height, ansi.Strip(view))
 	}
 	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnd})
-	if bottom := ansi.Strip(zone.Scan(m.View(60, 12))); !strings.Contains(bottom, "Option 12") {
+	if bottom := ansi.Strip(m.View(60, 12)); !strings.Contains(bottom, "Option 12") {
 		t.Fatalf("End did not reveal final option:\n%s", bottom)
 	}
 	m.SetOption(11)
-	if selected := ansi.Strip(zone.Scan(m.View(60, 12))); !strings.Contains(selected, "Option 12") {
+	if selected := ansi.Strip(m.View(60, 12)); !strings.Contains(selected, "Option 12") {
 		t.Fatalf("selected option was not revealed:\n%s", selected)
 	}
 }

@@ -4,7 +4,6 @@ package composer
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -12,15 +11,12 @@ import (
 	"unicode/utf8"
 
 	"charm.land/bubbles/v2/list"
-	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 )
 
 const (
 	MaxContextAttachments = 12
 	MaxAttachmentBytes    = 32 << 10
 	MaxContextBytes       = 128 << 10
-	MentionMarkerCells    = 3
 )
 
 // ContextAttachment holds file content referenced via @mentions in user prompts.
@@ -52,61 +48,6 @@ func (i MentionItem) Description() string {
 }
 
 func (i MentionItem) FilterValue() string { return i.Title() }
-
-// MentionDelegate renders file/folder autocomplete options with custom styling.
-type MentionDelegate struct {
-	list.DefaultDelegate
-	MarkerStyle   lipgloss.Style
-	NormalStyle   lipgloss.Style
-	SelectedStyle lipgloss.Style
-	FilterStyle   lipgloss.Style
-}
-
-// NewMentionDelegate creates a themed delegate for the mention suggestions menu.
-func NewMentionDelegate(normal, selected, marker, filter lipgloss.Style) MentionDelegate {
-	delegate := list.NewDefaultDelegate()
-	delegate.SetSpacing(0)
-	delegate.ShowDescription = false
-	delegate.Styles.FilterMatch = filter
-
-	return MentionDelegate{
-		DefaultDelegate: delegate,
-		MarkerStyle:     marker,
-		NormalStyle:     normal.Inline(true),
-		SelectedStyle:   selected.Inline(true),
-		FilterStyle:     filter,
-	}
-}
-
-func (d MentionDelegate) Render(w io.Writer, m list.Model, index int, item list.Item) {
-	mention, ok := item.(MentionItem)
-	if !ok {
-		d.DefaultDelegate.Render(w, m, index, item)
-		return
-	}
-
-	title := mention.Title()
-	emptyFilter := m.FilterState() == list.Filtering && m.FilterValue() == ""
-	isFiltered := m.FilterState() == list.Filtering || m.FilterState() == list.FilterApplied
-	selected := index == m.Index() && m.FilterState() != list.Filtering
-	titleStyle := d.NormalStyle
-	marker := "  "
-	if emptyFilter {
-		titleStyle = d.Styles.DimmedTitle.Inline(true)
-	} else if selected {
-		titleStyle = d.SelectedStyle
-		marker = d.MarkerStyle.Render("> ")
-	}
-	icon := MentionMarker(mention.IsDir)
-	textWidth := max(0, m.Width()-2-MentionMarkerCells-1)
-	title = ansi.TruncateWc(title, textWidth, "…")
-	if isFiltered && !emptyFilter {
-		unmatched := titleStyle.Inline(true)
-		matched := unmatched.Inherit(d.FilterStyle)
-		title = lipgloss.StyleRunes(title, m.MatchesForItem(index), matched, unmatched)
-	}
-	fmt.Fprintf(w, "%s%s %s", marker, icon, titleStyle.Render(title)) //nolint: errcheck
-}
 
 // MentionMarker returns a compact type indicator for files and directories.
 func MentionMarker(folder bool) string {

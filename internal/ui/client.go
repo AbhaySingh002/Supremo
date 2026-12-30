@@ -14,9 +14,12 @@ import (
 
 	"github.com/AbhaySingh002/supremo/internal/api"
 	"github.com/AbhaySingh002/supremo/internal/ui/approval"
+	"github.com/AbhaySingh002/supremo/internal/ui/components"
+	"github.com/AbhaySingh002/supremo/internal/ui/composer"
 	"github.com/AbhaySingh002/supremo/internal/ui/plan"
-	"github.com/AbhaySingh002/supremo/internal/ui/rendering"
 )
+
+var errBackendUnavailable = errors.New("backend is unavailable")
 
 type clientReadyMsg struct {
 	epoch        int
@@ -56,21 +59,10 @@ type snapshotRefreshMsg struct {
 	err      error
 }
 
-type modelCatalogMsg struct {
-	catalog api.ModelCatalog
-	err     error
-}
-
-type providerConfiguredMsg struct {
-	initialize api.InitializeResult
-	catalog    *api.ModelCatalog
-	err        error
-}
-
 func initializeClientCmd(ctx context.Context, client api.Client, sessionID string, epoch int) tea.Cmd {
 	return func() tea.Msg {
 		if client == nil {
-			return clientReadyMsg{epoch: epoch, err: errors.New("backend is unavailable")}
+			return clientReadyMsg{epoch: epoch, err: errBackendUnavailable}
 		}
 		initialized, err := client.Initialize(ctx)
 		if err != nil {
@@ -103,62 +95,10 @@ func waitClientEventCmd(stream api.EventStream, epoch int) tea.Cmd {
 func refreshSnapshotCmd(ctx context.Context, client api.Client, sessionID string, epoch int) tea.Cmd {
 	return func() tea.Msg {
 		if client == nil {
-			return snapshotRefreshMsg{epoch: epoch, err: errors.New("backend is unavailable")}
+			return snapshotRefreshMsg{epoch: epoch, err: errBackendUnavailable}
 		}
 		snapshot, err := client.GetSession(ctx, sessionID)
 		return snapshotRefreshMsg{epoch: epoch, snapshot: snapshot, err: err}
-	}
-}
-
-func listModelsCmd(ctx context.Context, client api.Client, refresh bool) tea.Cmd {
-	return func() tea.Msg {
-		if client == nil {
-			return modelCatalogMsg{err: errors.New("backend is unavailable")}
-		}
-		catalog, err := client.ListModels(ctx, api.ListModelsRequest{Refresh: refresh})
-		return modelCatalogMsg{catalog: catalog, err: err}
-	}
-}
-
-func configureProviderCmd(ctx context.Context, client api.Client, request api.ConfigureProviderRequest, openModels bool) tea.Cmd {
-	secret := ""
-	if request.APIKey != nil {
-		secret = *request.APIKey
-	}
-	return func() tea.Msg {
-		if client == nil {
-			return providerConfiguredMsg{err: errors.New("backend is unavailable")}
-		}
-		initialized, err := client.ConfigureProvider(ctx, request)
-		if err != nil {
-			message := err.Error()
-			if secret != "" {
-				message = strings.ReplaceAll(message, secret, "[redacted]")
-			}
-			return providerConfiguredMsg{err: errors.New(message)}
-		}
-		result := providerConfiguredMsg{initialize: initialized}
-		if openModels {
-			catalog, catalogErr := client.ListModels(ctx, api.ListModelsRequest{})
-			result.catalog, result.err = &catalog, catalogErr
-		}
-		return result
-	}
-}
-
-type providerDeletedMsg struct {
-	provider   string
-	initialize api.InitializeResult
-	err        error
-}
-
-func deleteProviderCmd(ctx context.Context, client api.Client, provider string) tea.Cmd {
-	return func() tea.Msg {
-		if client == nil {
-			return providerDeletedMsg{provider: provider, err: errors.New("backend is unavailable")}
-		}
-		initialized, err := client.DeleteProvider(ctx, api.DeleteProviderRequest{Provider: provider})
-		return providerDeletedMsg{provider: provider, initialize: initialized, err: err}
 	}
 }
 
@@ -166,7 +106,7 @@ func submitPromptCmd(ctx context.Context, client api.Client, sessionID, prompt, 
 	key := idempotencyKey()
 	return func() tea.Msg {
 		if client == nil {
-			return promptAcceptedMsg{id: id, prompt: prompt, display: display, err: errors.New("backend is unavailable")}
+			return promptAcceptedMsg{id: id, prompt: prompt, display: display, err: errBackendUnavailable}
 		}
 		receipt, err := client.SubmitPrompt(ctx, api.SubmitPromptRequest{SessionID: sessionID, Prompt: prompt, IdempotencyKey: key})
 		return promptAcceptedMsg{id: id, prompt: prompt, display: display, receipt: receipt, err: err}
@@ -186,7 +126,7 @@ func cancelRunCmd(ctx context.Context, client api.Client, sessionID, runID strin
 func respondInteractionCmd(ctx context.Context, client api.Client, request api.RespondInteractionRequest) tea.Cmd {
 	return func() tea.Msg {
 		if client == nil {
-			return interactionResultMsg{interactionID: request.InteractionID, err: errors.New("backend is unavailable")}
+			return interactionResultMsg{interactionID: request.InteractionID, err: errBackendUnavailable}
 		}
 		err := client.RespondInteraction(ctx, request)
 		return interactionResultMsg{interactionID: request.InteractionID, err: err}
@@ -201,10 +141,164 @@ func idempotencyKey() string {
 	return fmt.Sprintf("tui-%d", time.Now().UnixNano())
 }
 
-func decodeEvent[T any](event api.Event) (T, error) {
-	var value T
-	err := json.Unmarshal(event.Data, &value)
-	return value, err
+func setApprovalModeCmd(ctx context.Context, client api.Client, session api.Session, mode string) tea.Cmd {
+	return func() tea.Msg {
+		if client == nil {
+			return approvalModeChangedMsg{err: errBackendUnavailable}
+		}
+		updated, err := client.UpdateSession(ctx, api.UpdateSessionRequest{SessionID: session.ID, ExpectedRevision: session.Revision, ApprovalMode: &mode})
+		return approvalModeChangedMsg{session: updated, err: err}
+	}
+}
+
+func workspaceStatusAPICmd(ctx context.Context, client api.Client) tea.Cmd {
+	return func() tea.Msg {
+		if client == nil {
+			return workspaceStatusMsg{info: workspaceState{err: errBackendUnavailable.Error()}}
+		}
+		status, err := client.WorkspaceStatus(ctx)
+		if err != nil {
+			return workspaceStatusMsg{info: workspaceState{err: err.Error()}}
+		}
+		return workspaceStatusMsg{info: workspaceState{branch: status.Branch, changed: status.Changed, ready: status.Ready, err: status.Error}}
+	}
+}
+
+// refreshSession reloads the chat's metadata. Requests made while one is in
+// flight collapse into a single follow-up.
+func (m *Model) refreshSession() tea.Cmd {
+	if m.refreshing {
+		m.refreshAgain = true
+		return nil
+	}
+	m.refreshing, m.refreshAgain = true, false
+	return refreshSnapshotCmd(m.ctx, m.client, m.session.ID, m.sessionEpoch)
+}
+
+func (m Model) updateClient(msg tea.Msg) (Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case clientReadyMsg:
+		return m.updateReady(msg)
+	case clientEventMsg:
+		return m.updateEvent(msg)
+	case snapshotRefreshMsg:
+		if msg.epoch != m.sessionEpoch {
+			return m, nil
+		}
+		m.refreshing = false
+		if msg.err == nil {
+			m.applySnapshot(msg.snapshot)
+		}
+		if m.refreshAgain {
+			return m, m.refreshSession()
+		}
+	case promptAcceptedMsg:
+		if m.active == nil || m.active.id != msg.id {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.endTask()
+			m.appendEntry(entryError, m.recoveryError(msg.err))
+			return m, m.setPrompt(msg.display)
+		}
+		m.active.runID = msg.receipt.RunID
+		if strings.TrimSpace(m.input.Value()) == strings.TrimSpace(msg.display) {
+			m.resetComposer()
+		}
+	case cancelRunResultMsg:
+		if msg.err != nil && m.active != nil {
+			m.cancelling = false
+			m.appendEntry(entryError, "Cancellation failed: "+msg.err.Error())
+		}
+	case interactionResultMsg:
+		if msg.err != nil && msg.interactionID == m.pendingInteraction && m.approval != nil {
+			m.approval.SetDeciding(false)
+			m.approval.SetError(msg.err.Error())
+		}
+	}
+	return m, nil
+}
+
+// updateReady opens the chat a connection was made for.
+func (m Model) updateReady(msg clientReadyMsg) (Model, tea.Cmd) {
+	if msg.epoch != m.sessionEpoch || m.quitting {
+		if msg.subscription != nil {
+			msg.subscription.Close()
+		}
+		return m, nil
+	}
+	if msg.err != nil {
+		m.appendEntry(entryError, "Backend connection failed: "+msg.err.Error())
+		return m, nil
+	}
+	if m.subscription != nil {
+		m.subscription.Close()
+	}
+	m.subscription = msg.subscription
+	m.applyInitialize(msg.initialize)
+	m.workspaceInfo = workspaceState{branch: msg.workspace.Branch, changed: msg.workspace.Changed, ready: msg.workspace.Ready, err: msg.workspace.Error}
+	m.inputTokens, m.outputTokens, m.contextLimit = msg.usage.InputTokens, msg.usage.OutputTokens, msg.usage.ContextLimit
+	if len(msg.snapshot.Runs) == 0 {
+		m.inputTokens, m.outputTokens = 0, 0 // usage left over from another chat
+	}
+	history := m.transcriptFromMessages(msg.snapshot.Messages)
+	m.used = m.used || len(msg.snapshot.Runs) > 0
+	if m.resync {
+		m.resync = false
+		m.reconcileTranscript(history)
+	} else {
+		m.replaceTranscript(append([]transcriptEntry{{kind: entryBanner, content: m.bannerText()}}, history...))
+		for _, entry := range history {
+			if entry.kind == entryUser {
+				prompt, _ := composer.CleanUserPrompt(entry.content)
+				m.rememberInput(prompt)
+			}
+		}
+	}
+	m.applySnapshot(msg.snapshot)
+	m.noteLastRun(msg.snapshot.Runs)
+	cmds := []tea.Cmd{waitClientEventCmd(m.subscription, m.sessionEpoch)}
+	if m.pickSession {
+		m.pickSession = false
+		cmds = append(cmds, m.openSessions())
+	}
+	return m, tea.Batch(cmds...)
+}
+
+func (m Model) updateEvent(msg clientEventMsg) (Model, tea.Cmd) {
+	if msg.epoch != m.sessionEpoch {
+		return m, nil
+	}
+	if !msg.open {
+		if msg.err == nil {
+			return m, nil
+		}
+		var apiErr *api.Error
+		if errors.As(msg.err, &apiErr) && apiErr.Code == api.CodeResyncRequired {
+			if m.subscription != nil {
+				m.subscription.Close()
+				m.subscription = nil
+			}
+			m.flushDeltas()
+			m.closeStream()
+			m.sessionEpoch++
+			m.resync, m.refreshing = true, false
+			return m, initializeClientCmd(m.ctx, m.client, m.session.ID, m.sessionEpoch)
+		}
+		m.appendEntry(entryError, "Event stream stopped: "+msg.err.Error())
+		return m, nil
+	}
+	next := waitClientEventCmd(m.subscription, m.sessionEpoch)
+	event := msg.event
+	stale := event.Cursor > 0 && event.Cursor <= m.cursor
+	foreign := event.SessionID != "" && event.SessionID != m.session.ID
+	otherRun := m.active != nil && m.active.runID != "" && event.RunID != "" && event.RunID != m.active.runID && runScopedEvent(event.Type)
+	if stale || foreign || otherRun {
+		return m, next
+	}
+	m.cursor = max(m.cursor, event.Cursor)
+	m, cmd := m.applyAPIEvent(event)
+	return m, tea.Batch(cmd, next)
 }
 
 func (m *Model) applyInitialize(value api.InitializeResult) {
@@ -216,263 +310,238 @@ func (m *Model) applyInitialize(value api.InitializeResult) {
 	}
 }
 
+// applySnapshot adopts a chat's metadata: settings, runs, agents, and pending
+// questions. The conversation itself comes from events and is not touched, so
+// a reload can never drop streamed text or redraw history.
 func (m *Model) applySnapshot(snapshot api.SessionSnapshot) {
-	wasContextual := m.contextualActivityVisible()
-	pendingActivity := append([]activityEvent(nil), m.activity...)
 	m.session = snapshot.Session
 	m.cursor = max(m.cursor, snapshot.AsOfCursor)
-
-	type turnState struct {
-		thoughts []transcriptEntry
-		intent   *transcriptEntry
-	}
-	var savedTurns []turnState
-	current := turnState{}
-	inTurn := false
-	for _, entry := range m.entries {
-		if entry.kind == entryUser || entry.kind == entryCommand {
-			if inTurn {
-				savedTurns = append(savedTurns, current)
-				current = turnState{}
-			}
-			inTurn = true
-			continue
-		}
-		if !inTurn {
-			continue
-		}
-		if entry.kind == entryThought {
-			current.thoughts = append(current.thoughts, entry)
-		} else if entry.kind == entryStatus {
-			if m.active != nil || !isEphemeralIntent(entry.content) {
-				saved := entry
-				current.intent = &saved
-			}
-		}
-	}
-	if inTurn {
-		savedTurns = append(savedTurns, current)
-	}
-
-	m.entries = m.transcriptFromMessages(snapshot.Messages)
-	if len(savedTurns) > 0 {
-		var newEntries []transcriptEntry
-		turnIdx := -1
-		for _, entry := range m.entries {
-			newEntries = append(newEntries, entry)
-			if entry.kind == entryUser || entry.kind == entryCommand {
-				turnIdx++
-				if turnIdx < len(savedTurns) {
-					st := savedTurns[turnIdx]
-					for _, th := range st.thoughts {
-						th.dirty = true
-						newEntries = append(newEntries, th)
-					}
-					if st.intent != nil {
-						it := *st.intent
-						it.dirty = true
-						newEntries = append(newEntries, it)
-					}
-				}
-			}
-		}
-		m.entries = newEntries
-	}
-	m.collapsedToolBatches = make(map[string]bool)
-	m.todos = todosFromMessages(snapshot.Messages)
-	if len(m.todos) > 0 {
-		m.setTodos(m.todos)
-	}
 	m.agents = append([]api.Agent(nil), snapshot.Agents...)
-	m.activity = activityFromMessages(snapshot.Messages)
-	completed := make(map[string]bool, len(m.activity))
-	for _, item := range m.activity {
-		completed[item.TaskID] = item.TaskID != ""
-	}
-	for _, item := range pendingActivity {
-		if (item.Status == "running" || item.Status == "queued" || item.Status == "waiting approval") && !completed[item.TaskID] {
-			m.activity = append(m.activity, item)
-		}
-	}
-	if len(m.activity) > 32 {
-		m.activity = m.activity[len(m.activity)-32:]
-	}
-	m.streamingEntry, m.liveEntry = -1, -1
-	m.followTail, m.newOutput = true, 0
-	priorActive := m.active
-	m.active = priorActive
-	m.approval, m.planQuestion = nil, nil
-	if m.surface == surfaceApproval || m.surface == surfacePlanQuestion {
-		m.surface = surfaceNone
-		m.layout()
-	}
-	m.pendingInteraction = ""
-	for index := range snapshot.Runs {
-		run := snapshot.Runs[index]
-		if run.Status == "running" || run.Status == "queued" || run.Status == "cancelling" {
-			if priorActive != nil && (priorActive.runID == run.RunID || priorActive.runID == "") {
-				m.active = priorActive
-				m.active.runID = run.RunID
-			} else if m.active == nil {
-				ctx, cancel := context.WithCancel(m.ctx)
-				m.nextTaskID++
-				m.active = &activeTask{id: m.nextTaskID, ctx: ctx, cancel: cancel, kind: taskAgent, runID: run.RunID}
+	for _, run := range snapshot.Runs {
+		if run.Status != "running" && run.Status != "queued" && run.Status != "cancelling" {
+			if m.active != nil && m.active.runID == run.RunID && run.RunID != "" {
+				m.finishRun(run)
 			}
-			m.phase = run.Status
+			continue
+		}
+		if m.active == nil {
+			m.beginTask(taskAgent, run.RunID)
+			m.todos = todosFromMessages(snapshot.Messages)
+		} else if m.active.kind == taskAgent && m.active.runID == "" {
+			m.active.runID = run.RunID
 		}
 	}
-	if len(snapshot.Runs) > 0 && m.active != nil {
-		last := snapshot.Runs[len(snapshot.Runs)-1]
-		if last.Status == "completed" || last.Status == "failed" || last.Status == "cancelled" || last.Status == "interrupted" {
-			if priorActive != nil && priorActive.runID == last.RunID {
-				m.active = nil
-			}
-		}
-	}
-	if m.active != nil {
-		m.intentEntry = m.findActiveIntentEntry()
-		m.liveEntry = m.intentEntry
-	} else {
-		m.intentEntry = -1
-		m.liveEntry = -1
-	}
-	if len(snapshot.Runs) > 0 && m.active == nil {
-		last := snapshot.Runs[len(snapshot.Runs)-1]
-		switch last.Status {
-		case "failed":
-			message := strings.TrimSpace(last.Error)
-			if message == "" {
-				message = "Run failed."
-			}
-			m.entries = append(m.entries, transcriptEntry{kind: entryError, content: message, dirty: true})
-		case "cancelled", "interrupted":
-			m.entries = append(m.entries, transcriptEntry{kind: entryStatus, content: "Run " + last.Status + ".", dirty: true})
-		}
-	}
-	if len(snapshot.PendingInteractions) > 0 {
+	if len(snapshot.PendingInteractions) > 0 && m.pendingInteraction == "" {
 		m.openInteraction(snapshot.PendingInteractions[0])
 	}
-	if wasContextual != m.contextualActivityVisible() {
-		m.layout()
-		return
-	}
-	m.rebuildFeed()
 }
 
-func (m *Model) applyAPIEvent(event api.Event) tea.Cmd {
-	for _, progress := range progressFromAPI(event) {
-		_ = m.applyProgress(progress)
+// noteLastRun tells a returning user how the previous run ended.
+func (m *Model) noteLastRun(runs []api.Run) {
+	if len(runs) == 0 || m.active != nil {
+		return
+	}
+	switch last := runs[len(runs)-1]; last.Status {
+	case "failed", "cancelled", "interrupted":
+		m.addRunOutcome(last)
+	}
+}
+
+func (m *Model) addRunOutcome(run api.Run) {
+	switch run.Status {
+	case "failed":
+		message := strings.TrimSpace(run.Error)
+		if message == "" {
+			message = "Run failed."
+		}
+		m.appendEntry(entryError, message)
+	case "cancelled":
+		m.appendEntry(entryStatus, "Stopped. What should Supremo do instead?")
+	case "interrupted":
+		m.appendEntry(entryStatus, "The run was interrupted.")
+	}
+}
+
+// finishRun settles everything the run left open and releases it.
+func (m *Model) finishRun(run api.Run) {
+	m.flushDeltas()
+	m.closeStream()
+	for i := m.printed; i < len(m.entries); i++ {
+		if entry := &m.entries[i]; entry.kind == entryTool && entry.toolStatus == "running" {
+			entry.toolStatus, entry.duration = "canceled", time.Since(entry.startTime)
+		}
+	}
+	m.dirty = true
+	if len(m.todos) > 0 {
+		m.appendEntry(entryTodos, m.renderTodos(m.todos))
+		m.entries[len(m.entries)-1].content = m.renderTodos(m.todos)
+		m.todos = nil
+	}
+	m.addRunOutcome(run)
+	m.endTask()
+	m.pendingInteraction = ""
+	if m.surface == surfaceApproval || m.surface == surfacePlanQuestion {
+		m.closeSurface()
+	}
+}
+
+// applyAPIEvent folds one backend event into the conversation.
+func (m Model) applyAPIEvent(event api.Event) (Model, tea.Cmd) {
+	if event.Type != api.EventAssistantChunk {
+		// Keep buffered text ahead of whatever this event adds.
+		m.flushDeltas()
 	}
 	switch event.Type {
-	case api.EventRunQueued:
-		m.phase = "queued"
-		if m.active == nil {
-			ctx, cancel := context.WithCancel(m.ctx)
-			m.nextTaskID++
-			m.active = &activeTask{id: m.nextTaskID, ctx: ctx, cancel: cancel, kind: taskAgent, runID: event.RunID}
-		} else if m.active.runID == "" {
-			m.active.runID = event.RunID
+	case api.EventAssistantChunk:
+		chunk, _ := decodeEvent[api.AssistantChunk](event)
+		m.retryAttempt = 0
+		switch {
+		case chunk.Event.Type == "text_delta" && chunk.Event.TextDelta != "":
+			m.activityText = "Writing"
+			return m, m.appendStreamingChunk(chunk.Event.TextDelta)
+		case chunk.Event.Type == "reasoning_delta" && chunk.Event.ReasoningDelta != "":
+			m.activityText = "Thinking"
+			return m, m.appendThoughtChunk(chunk.Event.ReasoningDelta)
 		}
-	case api.EventRunStart:
-		m.phase = "running"
-		if m.active != nil && m.active.runID == "" {
+	case api.EventUserMessage:
+		// Prompts typed here are already shown.
+		if message, err := decodeEvent[api.CompletedMessage](event); err == nil && m.foreignRun {
+			m.foreignRun = false
+			m.appendEntry(entryUser, message.Content)
+		}
+	case api.EventAssistantMessage:
+		message, _ := decodeEvent[api.CompletedMessage](event)
+		m.finishAnswer(message.Content)
+	case api.EventToolCall:
+		if call, err := decodeEvent[api.ToolCall](event); err == nil {
+			m.startTool(call.Tool, firstNonEmpty(event.CallID, call.CallID), call.Arguments)
+		}
+	case api.EventToolResult:
+		if result, err := decodeEvent[api.ToolResult](event); err == nil {
+			m.endTool(result)
+		}
+	case api.EventTodoWrite:
+		if update, err := decodeEvent[api.TodoUpdate](event); err == nil {
+			m.todos = update.Todos
+		}
+	case api.EventTurnStart, api.EventStepStart:
+		m.activityText = "Thinking"
+	case api.EventRetry:
+		detail, _ := decodeEvent[api.RetryDetail](event)
+		m.retryAttempt = max(1, detail.Attempt+1)
+	case api.EventError:
+		// Stopping a run surfaces as a provider error; the user asked for it.
+		if detail, err := decodeEvent[api.ErrorDetail](event); err == nil && detail.Message != "" && !m.cancelling {
+			m.retryAttempt = 0
+			m.closeStream()
+			m.appendEntry(entryError, detail.Message)
+		}
+	case api.EventRunQueued, api.EventRunStart:
+		if m.active == nil {
+			m.beginTask(taskAgent, event.RunID)
+			m.foreignRun = event.Type == api.EventRunQueued
+		} else if m.active.kind == taskAgent && m.active.runID == "" {
 			m.active.runID = event.RunID
 		}
 	case api.EventRunEnd:
-		var run api.Run
-		_ = json.Unmarshal(event.Data, &run)
-		m.flushStreaming()
-		m.collapseActiveThought()
-		m.clearLiveStatus()
-		intentIdx := m.findActiveIntentEntry()
-		if intentIdx >= 0 {
-			if isEphemeralIntent(m.entries[intentIdx].content) {
-				m.entries = append(m.entries[:intentIdx], m.entries[intentIdx+1:]...)
-				if m.streamingEntry > intentIdx {
-					m.streamingEntry--
-				}
-			} else {
-				switch run.Status {
-				case "failed":
-					m.entries[intentIdx].toolStatus = "failed"
-				case "cancelled", "interrupted":
-					m.entries[intentIdx].toolStatus = "cancelled"
-				default:
-					m.entries[intentIdx].toolStatus = "completed"
-				}
-				m.entries[intentIdx].dirty = true
-			}
+		run, _ := decodeEvent[api.Run](event)
+		// The failure was already shown when its error event arrived.
+		if last := len(m.entries) - 1; run.Status == "failed" && last >= 0 && m.entries[last].kind == entryError {
+			run.Status = "reported"
 		}
-		m.intentEntry = -1
-		m.liveEntry = -1
-		m.activityText = ""
-		m.lastCompletedIntent = nil
-		m.active = nil
-		m.cancelling = false
-		m.reconnecting = false
-		m.retryAttempt = 0
-		m.approval = nil
-		if m.surface == surfaceApproval {
-			m.surface = surfaceNone
-		}
-		m.layout()
-		m.rebuildFeed()
-		m.pendingInteraction = ""
-		if run.Status == "cancelled" || run.Status == "interrupted" {
-			m.finishStreaming(entryStatus, "")
-			m.appendEntry(entryStatus, "Run "+run.Status+".")
-		} else if run.Status == "failed" {
-			m.finishStreaming(entryStatus, "")
-			m.appendEntry(entryError, run.Error)
-		}
-		cmd := refreshSnapshotCmd(m.ctx, m.client, m.session.ID, m.sessionEpoch)
-		if queued := m.queuedInput; queued != "" {
-			m.queuedInput = ""
-			return tea.Batch(cmd, m.startTask(queued))
-		}
-		return cmd
-	case api.EventAssistantMessage, api.EventToolResult:
-		return refreshSnapshotCmd(m.ctx, m.client, m.session.ID, m.sessionEpoch)
+		m.finishRun(run)
+		return m.afterRun(tea.Batch(m.refreshSession(), workspaceStatusAPICmd(m.ctx, m.client)))
 	case api.EventInteractionRequest:
-		var payload api.InteractionEvent
-		if json.Unmarshal(event.Data, &payload) == nil {
-			m.openInteraction(api.Interaction{ID: payload.InteractionID, SessionID: event.SessionID, RunID: payload.RunID, Kind: payload.Kind, Status: "pending", Data: payload.Data})
-			return m.startSpinner()
+		if request, err := decodeEvent[api.InteractionEvent](event); err == nil {
+			m.openInteraction(api.Interaction{ID: request.InteractionID, SessionID: event.SessionID, RunID: request.RunID, Kind: request.Kind, Status: "pending", Data: request.Data})
 		}
 	case api.EventInteractionResolve:
-		var payload api.InteractionEvent
-		if json.Unmarshal(event.Data, &payload) == nil && payload.InteractionID == m.pendingInteraction {
+		if resolved, err := decodeEvent[api.InteractionEvent](event); err == nil && resolved.InteractionID == m.pendingInteraction {
 			m.pendingInteraction = ""
-			m.approval, m.planQuestion = nil, nil
 			if m.surface == surfaceApproval || m.surface == surfacePlanQuestion {
-				m.surface = surfaceNone
+				return m, m.closeSurface()
 			}
-			m.layout()
-			return m.restoreFocus()
 		}
 	case api.EventPlanMode:
-		var payload api.PlanModeUpdate
-		if json.Unmarshal(event.Data, &payload) == nil {
-			wasContextual := m.contextualActivityVisible()
-			m.session.PlanMode = payload.Active
-			if wasContextual != m.contextualActivityVisible() {
-				m.layout()
-			}
+		if update, err := decodeEvent[api.PlanModeUpdate](event); err == nil {
+			m.session.PlanMode = update.Active
 		}
 	case api.EventUsage:
-		var payload api.UsageDetail
-		if json.Unmarshal(event.Data, &payload) == nil {
-			m.inputTokens, m.outputTokens = payload.Usage.InputTokens, payload.Usage.OutputTokens
-			if payload.Usage.ContextLimit > 0 {
-				m.contextLimit = payload.Usage.ContextLimit
+		if detail, err := decodeEvent[api.UsageDetail](event); err == nil {
+			m.inputTokens, m.outputTokens = detail.Usage.InputTokens, detail.Usage.OutputTokens
+			if detail.Usage.ContextLimit > 0 {
+				m.contextLimit = detail.Usage.ContextLimit
 			}
 		}
+	case api.EventSessionUpdated:
+		if update, err := decodeEvent[api.SessionMetadata](event); err == nil && update.ID == m.session.ID {
+			m.session.Name, m.session.Status, m.session.Revision, m.session.UpdatedAt = update.Name, update.Status, update.Revision, update.UpdatedAt
+		}
 	case api.EventSubagentDescriptor, api.EventSubagentQueued, api.EventSubagentRunStart, api.EventSubagentRunEnd:
-		return refreshSnapshotCmd(m.ctx, m.client, m.session.ID, m.sessionEpoch)
-	case api.EventSessionUpdated, api.EventSessionCreated:
-		return refreshSnapshotCmd(m.ctx, m.client, m.session.ID, m.sessionEpoch)
+		return m, m.refreshSession()
 	}
-	return nil
+	return m, nil
+}
+
+func (m *Model) startTool(tool, callID, arguments string) {
+	m.retryAttempt = 0
+	m.closeStream()
+	if tool == "todo_write" {
+		m.todos = components.ParseTodos(arguments)
+		return
+	}
+	m.activityText = "Working"
+	m.addEntry(newToolEntry(tool, callID, arguments))
+}
+
+func (m *Model) endTool(result api.ToolResult) {
+	m.retryAttempt = 0
+	if result.ToolName == "todo_write" {
+		if items := components.ParseTodos(result.Content); len(items) > 0 {
+			m.todos = items
+		}
+		return
+	}
+	index := m.runningTool(result.ToolName, result.ToolCallID)
+	if index < 0 {
+		m.closeStream()
+		m.addEntry(newToolEntry(result.ToolName, result.ToolCallID, ""))
+		index = len(m.entries) - 1
+	}
+	entry := &m.entries[index]
+	entry.duration = time.Since(entry.startTime)
+	status := "completed"
+	if result.IsError || toolResultFailed(result.Content) {
+		status = "failed"
+	}
+	finishTool(entry, status, result.Content)
+	m.dirty = true
+}
+
+// runningTool finds the open row of a call. Settled rows are never revisited.
+func (m Model) runningTool(tool, callID string) int {
+	for index := m.printed; index < len(m.entries); index++ {
+		entry := m.entries[index]
+		if entry.kind == entryTool && entry.toolStatus == "running" && (callID != "" && entry.toolCallID == callID || callID == "" && entry.tool == tool) {
+			return index
+		}
+	}
+	return -1
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func decodeEvent[T any](event api.Event) (T, error) {
+	var value T
+	err := json.Unmarshal(event.Data, &value)
+	return value, err
 }
 
 func runScopedEvent(kind string) bool {
@@ -487,6 +556,7 @@ func runScopedEvent(kind string) bool {
 	}
 }
 
+// openInteraction asks the user what a paused run is waiting for.
 func (m *Model) openInteraction(interaction api.Interaction) {
 	switch interaction.Kind {
 	case "approval":
@@ -499,28 +569,68 @@ func (m *Model) openInteraction(interaction api.Interaction) {
 		if json.Unmarshal(data.Arguments, &encoded) == nil && strings.TrimSpace(encoded) != "" {
 			arguments = encoded
 		}
-		if arguments == "" || arguments == "null" {
-			arguments = "{}"
-		}
-		arguments = approvalJSON(arguments)
-		m.pendingInteraction = interaction.ID
-		m.priorFocus, m.focus = m.focus, focusOverlay
-		m.input.Blur()
-		m.approval = approval.NewApprovalModel(data.Tool, arguments, rendering.NewStyles())
-		m.planQuestion = nil
-		m.surface = surfaceApproval
-		m.layout()
+		m.closeSurface()
+		m.approval = approval.NewApprovalModel(data.Tool, cleanText(approvalJSON(arguments)), m.styles)
+		m.openSurface(surfaceApproval)
 	case "question":
 		var request api.QuestionRequest
 		if json.Unmarshal(interaction.Data, &request) != nil {
 			return
 		}
-		m.pendingInteraction = interaction.ID
-		m.priorFocus, m.focus = m.focus, focusOverlay
-		m.input.Blur()
-		m.planQuestion = plan.NewPlanQuestionModel(request, rendering.NewStyles(), m.contentWidth())
-		m.approval = nil
-		m.surface = surfacePlanQuestion
-		m.layout()
+		m.closeSurface()
+		m.planQuestion = plan.NewPlanQuestionModel(request, m.styles, m.textWidth())
+		m.openSurface(surfacePlanQuestion)
+	default:
+		return
 	}
+	m.pendingInteraction = interaction.ID
+	m.dirty = true
+}
+
+func toolResultFailed(content string) bool {
+	var value any
+	if json.Unmarshal([]byte(content), &value) != nil {
+		return strings.HasPrefix(content, "Error: ")
+	}
+	var failed func(any) (bool, bool)
+	failed = func(value any) (bool, bool) {
+		object, ok := value.(map[string]any)
+		if !ok {
+			return false, false
+		}
+		if success, ok := object["success"].(bool); ok {
+			return !success, true
+		}
+		if status, ok := object["status"].(string); ok {
+			switch strings.ToLower(status) {
+			case "failed", "denied", "canceled", "cancelled", "timed_out":
+				return true, true
+			case "completed", "success", "succeeded":
+				return false, true
+			}
+		}
+		for _, key := range []string{"result", "data", "payload"} {
+			if nested, exists := object[key]; exists {
+				if result, known := failed(nested); known {
+					return result, true
+				}
+			}
+		}
+		return false, false
+	}
+	result, _ := failed(value)
+	return result
+}
+
+func todosFromMessages(messages []api.Message) []api.TodoItem {
+	var latest []api.TodoItem
+	for _, message := range messages {
+		if message.Role != "tool" {
+			continue
+		}
+		if items := components.ParseTodos(messageText(message)); len(items) > 0 {
+			latest = items
+		}
+	}
+	return latest
 }

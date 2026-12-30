@@ -7,7 +7,7 @@ import (
 
 func TestRegistryPreservesCommandSurface(t *testing.T) {
 	want := []string{
-		"/activity", "/approve", "/auth", "/batman", "/cancel", "/clear", "/config", "/context", "/copy", "/debug", "/delete-session", "/deny", "/diff", "/doctor", "/dry-run", "/endpoint", "/exit", "/export", "/help", "/init", "/krypton", "/mode", "/model", "/models", "/new", "/plan", "/provider", "/rename-session", "/reset", "/session", "/side", "/strict", "/superman", "/tasks", "/tools", "/trust", "/usage", "/ux",
+		"/activity", "/approve", "/auth", "/batman", "/cancel", "/clear", "/config", "/context", "/copy", "/debug", "/delete-session", "/deny", "/diff", "/doctor", "/dry-run", "/endpoint", "/exit", "/export", "/help", "/init", "/krypton", "/mode", "/model", "/models", "/new", "/plan", "/provider", "/rename-session", "/reset", "/resume", "/session", "/side", "/strict", "/superman", "/tasks", "/tools", "/trust", "/usage", "/ux",
 	}
 	items := NewRegistry().List()
 	got := make([]string, len(items))
@@ -33,6 +33,7 @@ func TestRegistryParsesCanonicalIntents(t *testing.T) {
 		{"/batman", ApprovalMode, "batman"},
 		{"/superman", ApprovalMode, "superman"},
 		{"/session switch abc", Session, ""},
+		{"/resume", Session, ""},
 		{"/trust", Trust, ""},
 		{"/trust allow", Trust, ""},
 	}

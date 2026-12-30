@@ -49,6 +49,23 @@ type credentialSubmittedMsg struct {
 	openModels  bool
 }
 
+// request builds the provider update a completed form stands for.
+func (msg credentialSubmittedMsg) request() api.ConfigureProviderRequest {
+	request := api.ConfigureProviderRequest{Provider: &msg.provider, Verify: true}
+	if msg.key != "" || msg.oldProvider == "" {
+		request.APIKey = &msg.key
+	}
+	for _, field := range []struct {
+		value  *string
+		target **string
+	}{{&msg.oldProvider, &request.OldProvider}, {&msg.endpoint, &request.Endpoint}, {&msg.model, &request.Model}} {
+		if *field.value != "" {
+			*field.target = field.value
+		}
+	}
+	return request
+}
+
 func newCredentialSetup(provider api.Provider, styles rendering.Styles) *credentialSetup {
 	return newCredentialSetupWithMode(provider, styles, false)
 }
@@ -72,44 +89,16 @@ func newCustomCredentialEditSetup(provider api.Provider, styles rendering.Styles
 }
 
 func newCredentialSetupWithMode(provider api.Provider, styles rendering.Styles, custom bool) *credentialSetup {
-	name := textinput.New()
-	name.Prompt = "name      "
-	name.Placeholder = "ollama"
-	name.SetWidth(60)
-	endpoint := textinput.New()
-	endpoint.Prompt = "endpoint  "
-	endpoint.Placeholder = "http://localhost:11434/v1"
-	endpoint.SetValue(provider.Endpoint)
-	endpoint.SetWidth(60)
-	key := textinput.New()
-	key.Prompt = "api key   "
+	keyHint := "paste credential"
 	if custom {
-		key.Placeholder = "optional for local servers"
-	} else {
-		key.Placeholder = "paste credential"
+		keyHint = "optional for local servers"
 	}
-	key.EchoMode = textinput.EchoPassword
-	key.EchoCharacter = '•'
-	key.SetWidth(60)
-	model := textinput.New()
-	model.Prompt = "model     "
-	model.Placeholder = "llama3.2"
-	model.SetWidth(60)
-	for _, input := range []*textinput.Model{&name, &endpoint, &key, &model} {
-		inputStyles := input.Styles()
-		inputStyles.Focused.Prompt = styles.Accent
-		inputStyles.Focused.Text = styles.Text
-		inputStyles.Focused.Placeholder = styles.Muted
-		inputStyles.Blurred.Prompt = styles.Muted
-		inputStyles.Blurred.Text = styles.Text
-		inputStyles.Cursor.Blink = true
-		if !styles.Ascii {
-			inputStyles.Cursor.Color = styles.Accent.GetForeground()
-		} else {
-			inputStyles.Cursor.Color = nil
-		}
-		input.SetStyles(inputStyles)
-	}
+	name := components.NewTextInput("name      ", "ollama", 60)
+	endpoint := components.NewTextInput("endpoint  ", "http://localhost:11434/v1", 60)
+	endpoint.SetValue(provider.Endpoint)
+	key := components.NewTextInput("api key   ", keyHint, 60)
+	key.EchoMode, key.EchoCharacter = textinput.EchoPassword, '•'
+	model := components.NewTextInput("model     ", "llama3.2", 60)
 	step := credentialKey
 	if custom {
 		step = credentialName
@@ -129,10 +118,10 @@ func (m *credentialSetup) Update(msg tea.Msg) tea.Cmd {
 	}
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
-		if msg.String() == "esc" || msg.Code == tea.KeyEsc {
+		if keyIs(msg, "esc") {
 			return func() tea.Msg { return credentialCancelledMsg{} }
 		}
-		if msg.String() == "enter" || msg.Code == tea.KeyEnter {
+		if keyIs(msg, "enter") {
 			switch m.step {
 			case credentialName:
 				if _, err := customProviderRoute(m.name.Value()); err != nil {
@@ -244,6 +233,9 @@ func (m *credentialSetup) View(width, height int, spinner string) string {
 	if m == nil {
 		return ""
 	}
+	for _, input := range []*textinput.Model{&m.name, &m.endpoint, &m.key, &m.model} {
+		input.SetWidth(max(4, width-m.styles.Overlay.GetHorizontalFrameSize()-11))
+	}
 	status := "Enter saves · Esc cancels"
 	switch m.step {
 	case credentialName:
@@ -280,7 +272,7 @@ func (m *credentialSetup) View(width, height int, spinner string) string {
 		lines = append(lines, "", m.styles.Error.Render("× "+m.err))
 	}
 	lines = append(lines, "", m.styles.Muted.Render(status))
-	return components.Card(m.styles.Overlay, max(28, min(width-4, 76)), "", strings.Join(lines, "\n"))
+	return components.Card(m.styles.Overlay, width, "", strings.Join(lines, "\n"))
 }
 
 func (m *credentialSetup) clear() {

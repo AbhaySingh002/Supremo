@@ -62,6 +62,10 @@ func TestQueuedRunsNeverStrandWhenWorkerGoesIdle(t *testing.T) {
 	for _, runID := range runIDs {
 		waitForRunEnd(t, service, runID)
 	}
+	sessions, err := service.ListSessions(context.Background())
+	if err != nil || len(sessions) != 1 || sessions[0].MessageCount != len(runIDs) {
+		t.Fatalf("session list = %#v, %v; want %d messages", sessions, err, len(runIDs))
+	}
 }
 
 // Cancelling a queued run races the worker starting it. Each run must end

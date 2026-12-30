@@ -202,6 +202,9 @@ type Session struct {
 	Checklist       bool      `json:"checklist"`
 
 	ProviderRetry bool `json:"provider_retry"`
+
+	// MessageCount is the number of user prompts. Only session lists set it.
+	MessageCount int `json:"message_count,omitempty"`
 }
 
 type SessionMetadata struct {
@@ -491,6 +494,7 @@ type ToolResult struct {
 	Content    string `json:"content"`
 	ToolCallID string `json:"tool_call_id"`
 	ToolName   string `json:"tool_name"`
+	IsError    bool   `json:"is_error,omitempty"`
 }
 
 type CompletedMessage struct {
