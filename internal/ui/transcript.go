@@ -79,19 +79,19 @@ func activityRow(entry transcriptEntry) bool {
 	return entry.kind == entryThought || entry.kind == entryTool || entry.kind == entryStatus
 }
 
-// gutter is the margin on both sides of the screen.
+// gutter is the margin on both sides of the chat.
 func (m Model) gutter() int {
 	switch {
-	case m.width >= 80:
+	case m.chatColumns() >= 80:
 		return 2
-	case m.width >= 40:
+	case m.chatColumns() >= 40:
 		return 1
 	}
 	return 0
 }
 
 // textWidth is the width between the margins.
-func (m Model) textWidth() int { return max(1, m.width-2*m.gutter()) }
+func (m Model) textWidth() int { return max(1, m.chatColumns()-2*m.gutter()) }
 
 // composerWidth is the width inside the prompt's box.
 func (m Model) composerWidth() int { return max(1, m.textWidth()-2*composerInset) }

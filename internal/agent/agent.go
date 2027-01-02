@@ -222,7 +222,7 @@ func (a *Agent) appendAssistantMessage(ctx context.Context, session *Session, cf
 	if a.transcript == nil || session == nil || len(sourceEventSeqs) == 0 {
 		return a.appendConfigured(ctx, session, cfg, message)
 	}
-	if cfg.sideAnswer || cfg.taskID != "" {
+	if cfg.taskID != "" {
 		message.TaskID = cfg.taskID
 	} else {
 		message.TaskID = session.ActiveTaskID

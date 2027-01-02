@@ -53,7 +53,11 @@ func (m *Model) flushDeltas() {
 func (m *Model) extendStream(kind entryKind, delta string) {
 	delta = cleanText(delta)
 	m.dirty = true
-	if last := len(m.entries) - 1; last >= 0 && m.entries[last].streaming {
+	last := len(m.entries) - 1
+	for last >= 0 && (m.entries[last].kind == entryCommand || m.entries[last].kind == entryStatus) {
+		last-- // a command used during the run does not split the answer
+	}
+	if last >= 0 && m.entries[last].streaming {
 		if m.entries[last].kind == kind {
 			m.entries[last].content += delta
 			return

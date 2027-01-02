@@ -35,19 +35,19 @@ Runtime flags are `--provider`, `--model`, `--endpoint`, and `--api-key`. They a
 
 | Command | Action |
 | --- | --- |
-| `/help` | Open command and keyboard help |
+| `/help` | Show keyboard shortcuts; `Ctrl+P` lists every command |
 | `/clear` | Clear the current conversation |
 | `/reset` | Reset conversation and agent state |
 | `/init` | Record a workspace snapshot and load existing repository instructions |
 | `/trust [status]` | View workspace trust status or prompt for trust |
 | `/trust allow` | Grant permanent trust to the current workspace |
-| `/krypton` | Purge Supremo state for this workspace after typed confirmation |
+| `/krypton` | Delete every chat and all Supremo data of this folder after typed confirmation, then exit |
 | `/session [list\|current\|new [id]\|switch id]` | Open or manage sessions |
 | `/new` | Start a blank session |
 | `/delete-session` | Open the session deletion selector |
 | `/rename-session name` | Rename the current session (supports quoted names like `"My Project"`) |
 | `/copy` | Copy the last assistant response |
-| `/export [path]` | Export the current session as Markdown |
+| `/export [file]` | Export the current session as Markdown; an existing file is never overwritten |
 | `/diff` | Open the workspace diff viewer |
 | `/browser` | Show how Supremo uses the web and what can be changed |
 | `/browser on\|off` | Turn all web access on or off; `on` brings back the reader chosen before |
@@ -61,13 +61,11 @@ Runtime flags are `--provider`, `--model`, `--endpoint`, and `--api-key`. They a
 | `/plan` | Toggle Plan Mode |
 | `/plan objective` | Start a planning turn for an objective |
 | `/plan status\|show\|execute\|resume\|cancel` | Inspect or control the active plan |
-| `/tasks` | Show durable tasks and plan status |
-| `/ux [status]` | Show checklist, rewind, and retry preferences |
+| `/tasks` | Show the checklist, subagents, queued messages, and Plan Mode |
+| `/ux [status]` | Show checklist and retry preferences |
 | `/ux checklist on\|off` | Toggle checklist projection |
-| `/ux rewind on\|off` | Toggle file checkpoints |
 | `/ux retry on\|off` | Toggle provider retry preference |
-| `/side` | Open a tool-free side-question surface |
-| `/rewind` | Select and restore a file checkpoint |
+| `/btw [question]` | Ask a quick question beside the chat, even during a run; it is answered from the chat without tools and not added to it. The answer opens in a panel beside the chat, or above the prompt on terminals narrower than 110 columns. `/btw` alone shows the last answer again |
 | `/approve` | Approve the pending tool call |
 | `/deny [reason]` | Deny the pending tool call |
 | `/dry-run` | Toggle dry-run behavior for mutating tools |
@@ -82,8 +80,8 @@ Runtime flags are `--provider`, `--model`, `--endpoint`, and `--api-key`. They a
 | `/tools` | List registered tools and effective policies |
 | `/activity` | Show recent tool activity |
 | `/doctor` or `/debug` | Check workspace, provider, and tool health without a model request |
-| `/context status` | Show current context totals and state |
-| `/context show` | Open the latest context manifest |
+| `/context` | Show how full the model's context is |
+| `/context show` | Also show what fills it |
 
 ## Configure providers and models
 
@@ -141,4 +139,6 @@ On startup in an unindexed or new directory, Supremo prompts with a Claude Code-
 - Supremo asks once, while it is installed or at its first start, whether to add Obscura. The answer is kept in `browser/browser.json` in the data folder. After Yes, `web_fetch` opens every page in Obscura; if Obscura itself fails, that page is read with the normal reader and the chat says so. After No, the normal reader is used, which cannot run JavaScript; the chat marks pages that gave "little text". Web search uses the normal search either way, because search engines answer Obscura with puzzles or wrong results; the pages it finds open in Obscura.
 - `/browser off` removes the web tools from the model. A shell command that uses the network still asks for approval like any other.
 - Reading public pages needs no approval. Clicking, typing, and going back ask like any other risky action, naming the element and the site, and are refused if the page does not match. Each chat has its own browser process, which receives none of your API keys and closes after ten idle minutes. Local and private addresses stay blocked.
+- In the `/btw` panel, `Enter` asks, `↑` `↓` `PgUp` `PgDn` and the mouse wheel scroll, `Tab` or a click moves between the panel and the chat, and `Esc` closes it.
+- During a run you can use `/btw`, `/tasks`, `/diff`, `/copy`, `/export`, `/context`, `/usage`, `/tools`, `/activity`, `/doctor`, `/browser`, `/help`, and the approval modes. Other commands wait until the run ends or is stopped.
 - Use `/trust` to view trust status or open the dialog, and `/trust allow` to grant trust permanently. Trust decisions are persisted atomically in `~/.supremo/trust.json`.

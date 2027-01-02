@@ -4,6 +4,7 @@
 package commands
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -98,12 +99,12 @@ func (r *Registry) Parse(input string) (Intent, bool, error) {
 	}
 	command, ok := r.commands[parts[0]]
 	if !ok {
-		return Intent{}, true, fmt.Errorf("unknown command %s; type /help to see available commands", parts[0])
+		return Intent{}, true, fmt.Errorf("unknown command %s", parts[0])
 	}
 	args := append([]string(nil), parts[1:]...)
 	if command.validate != nil {
 		if err := command.validate(args); err != nil {
-			return Intent{}, true, err
+			return Intent{}, true, fmt.Errorf("usage: %s", strings.TrimSpace(command.Name+" "+err.Error()))
 		}
 	}
 	return Intent{Kind: command.kind, Command: command.Name, Value: command.value, Args: args}, true, nil
@@ -111,45 +112,45 @@ func (r *Registry) Parse(input string) (Intent, bool, error) {
 
 func standardCommands() []Command {
 	return []Command{
-		cmd("/help", "Show available commands", Help, exact(0)),
-		cmd("/clear", "Clear current conversation", Clear, exact(0)),
-		cmd("/reset", "Reset agent state", Reset, exact(0)),
-		cmd("/init", "Create local workspace memory", InitializeWorkspace, exact(0)),
-		cmd("/krypton", "Remove Supremo state from this workspace", Krypton, exact(0)),
+		cmd("/help", "Show keyboard shortcuts", Help, none),
+		cmd("/clear", "Clear current conversation", Clear, none),
+		cmd("/reset", "Reset agent state", Reset, none),
+		cmd("/init", "Create local workspace memory", InitializeWorkspace, none),
+		cmd("/krypton", "Delete every chat and all Supremo data of this folder", Krypton, none),
 		cmd("/session", "Open or manage chat sessions", Session, sessionArgs),
 		cmd("/resume", "Pick up an earlier chat", Session, resumeArgs),
-		cmd("/new", "Start a new blank chat session", NewSession, exact(0)),
-		cmd("/delete-session", "Open the session deletion menu", DeleteSession, exact(0)),
-		cmd("/rename-session", "Rename the current chat session", RenameSession, atLeast(1)),
+		cmd("/new", "Start a new blank chat session", NewSession, none),
+		cmd("/delete-session", "Choose a chat to delete", DeleteSession, none),
+		cmd("/rename-session", "Rename the current chat session", RenameSession, between(1, 99, "<name>")),
 		cmd("/plan", "Toggle Plan Mode or start a planning turn", Plan, nil),
-		cmd("/tasks", "Show task and plan status", Tasks, exact(0)),
+		cmd("/tasks", "Show the checklist, queue, subagents, and Plan Mode", Tasks, none),
 		cmd("/ux", "Show or toggle agent UX features", UX, uxArgs),
-		cmd("/side", "Open a tool-free side question panel", SideQuestion, exact(0)),
+		cmd("/btw", "Ask a quick question beside the chat, even during a run", SideQuestion, nil),
 
-		cmd("/approve", "Approve the pending tool call", Approve, exact(0)),
+		cmd("/approve", "Approve the pending tool call", Approve, none),
 		cmd("/deny", "Deny the pending tool call", Deny, nil),
-		cmd("/dry-run", "Toggle dry run for mutating tools", DryRun, exact(0)),
+		cmd("/dry-run", "Toggle dry run for mutating tools", DryRun, none),
 		cmd("/mode", "View, cycle, or set approval mode", ApprovalMode, modeArgs),
 		alias("/strict", "Ask before changes and commands run", ApprovalMode, "strict"),
 		alias("/batman", "Approve routine work; ask for risky changes", ApprovalMode, "batman"),
 		alias("/superman", "Approve every tool automatically", ApprovalMode, "superman"),
-		cmd("/copy", "Copy the last assistant response", Copy, exact(0)),
-		cmd("/export", "Export the chat to Markdown", Export, between(0, 1)),
-		cmd("/diff", "Inspect workspace uncommitted changes", Diff, exact(0)),
-		cmd("/cancel", "Cancel the active run or Plan Mode", Cancel, exact(0)),
-		cmd("/tools", "List tools and approval policies", Tools, exact(0)),
-		cmd("/activity", "Show recent tool activity", Activity, exact(0)),
-		cmd("/doctor", "Check local setup without provider calls", Doctor, exact(0)),
+		cmd("/copy", "Copy the last assistant response", Copy, none),
+		cmd("/export", "Export the chat to Markdown", Export, between(0, 1, "[file]")),
+		cmd("/diff", "Inspect workspace uncommitted changes", Diff, none),
+		cmd("/cancel", "Cancel the active run or Plan Mode", Cancel, none),
+		cmd("/tools", "List tools and approval policies", Tools, none),
+		cmd("/activity", "Show recent tool activity", Activity, none),
+		cmd("/doctor", "Check local setup without provider calls", Doctor, none),
 		alias("/debug", "Check local setup and diagnostics", Doctor, ""),
-		cmd("/exit", "Exit Supremo", Exit, exact(0)),
-		cmd("/auth", "Enter the active provider API key securely", Auth, exact(0)),
-		cmd("/provider", "Choose a provider or add a custom OpenAI-compatible endpoint", Provider, between(1, 2)),
-		cmd("/endpoint", "Set the active provider endpoint", Endpoint, exact(1)),
+		cmd("/exit", "Exit Supremo", Exit, none),
+		cmd("/auth", "Enter the active provider API key securely", Auth, none),
+		cmd("/provider", "Choose a provider or add a custom OpenAI-compatible endpoint", Provider, between(1, 2, "<name> [endpoint]")),
+		cmd("/endpoint", "Set the active provider endpoint", Endpoint, between(1, 1, "<url>")),
 		cmd("/models", "Alias for the unified model picker", Models, optionalRefresh),
 		cmd("/usage", "Show runtime usage and account credits", Usage, optionalRefresh),
-		cmd("/model", "Refresh and choose across configured providers", Model, between(0, 1)),
-		cmd("/config", "View, reload, or update embedding configuration", Config, configArgs),
-		cmd("/context", "Inspect compiled request context", Context, contextArgs),
+		cmd("/model", "Refresh and choose across configured providers", Model, between(0, 1, "[model-id]")),
+		cmd("/config", "View or reload the configuration", Config, configArgs),
+		cmd("/context", "Show how full the model's context is", Context, contextArgs),
 		cmd("/trust", "View or grant workspace trust", Trust, trustArgs),
 		cmd("/browser", "Turn web access on or off, or add the Obscura browser", Browser, browserArgs),
 	}
@@ -160,24 +161,16 @@ func cmd(name, description string, kind Kind, validate func([]string) error) Com
 }
 
 func alias(name, description string, kind Kind, value string) Command {
-	return Command{Name: name, Description: description, kind: kind, value: value, validate: exact(0)}
+	return Command{Name: name, Description: description, kind: kind, value: value, validate: none}
 }
 
-func exact(count int) func([]string) error { return between(count, count) }
+func none(args []string) error { return between(0, 0, "")(args) }
 
-func atLeast(count int) func([]string) error {
-	return func(args []string) error {
-		if len(args) < count {
-			return fmt.Errorf("usage: command requires at least %d argument(s)", count)
-		}
-		return nil
-	}
-}
-
-func between(minimum, maximum int) func([]string) error {
+// between accepts a number of arguments; usage describes them when it does not.
+func between(minimum, maximum int, usage string) func([]string) error {
 	return func(args []string) error {
 		if len(args) < minimum || len(args) > maximum {
-			return fmt.Errorf("usage: command accepts %d to %d argument(s)", minimum, maximum)
+			return errors.New(usage)
 		}
 		return nil
 	}
@@ -187,59 +180,59 @@ func sessionArgs(args []string) error {
 	if len(args) == 0 || len(args) == 1 && (args[0] == "list" || args[0] == "current" || args[0] == "new") || len(args) == 2 && (args[0] == "new" || args[0] == "switch") {
 		return nil
 	}
-	return fmt.Errorf("usage: /session [list|current|new [id]|switch <id>]")
+	return errors.New("[list|current|new [id]|switch <id>]")
 }
 
 func resumeArgs(args []string) error {
 	if len(args) <= 1 {
 		return nil
 	}
-	return fmt.Errorf("usage: /resume [session-id]")
+	return errors.New("[session-id]")
 }
 
 func uxArgs(args []string) error {
 	if len(args) == 0 || len(args) == 1 && args[0] == "status" {
 		return nil
 	}
-	if len(args) == 2 && (args[0] == "checklist" || args[0] == "rewind" || args[0] == "retry") && (args[1] == "on" || args[1] == "off") {
+	if len(args) == 2 && (args[0] == "checklist" || args[0] == "retry") && (args[1] == "on" || args[1] == "off") {
 		return nil
 	}
-	return fmt.Errorf("usage: /ux [status|checklist on|off|rewind on|off|retry on|off]")
+	return errors.New("[status|checklist on|off|retry on|off]")
 }
 
 func modeArgs(args []string) error {
 	if len(args) == 0 || len(args) == 1 && (args[0] == "strict" || args[0] == "changes" || args[0] == "batman" || args[0] == "risky" || args[0] == "superman" || args[0] == "auto") {
 		return nil
 	}
-	return fmt.Errorf("usage: /mode [strict|batman|superman]")
+	return errors.New("[strict|batman|superman]")
 }
 
 func optionalRefresh(args []string) error {
 	if len(args) == 0 || len(args) == 1 && args[0] == "refresh" {
 		return nil
 	}
-	return fmt.Errorf("usage: command accepts only optional refresh")
+	return errors.New("[refresh]")
 }
 
 func configArgs(args []string) error {
-	if len(args) == 0 || len(args) == 1 && args[0] == "reload" || len(args) == 4 && args[0] == "embeddings" {
+	if len(args) == 0 || len(args) == 1 && args[0] == "reload" {
 		return nil
 	}
-	return fmt.Errorf("usage: /config [reload|embeddings <credential-provider> <endpoint> <model>]")
+	return errors.New("[reload]")
 }
 
 func contextArgs(args []string) error {
-	if len(args) == 1 && (args[0] == "status" || args[0] == "show") {
+	if len(args) == 0 || len(args) == 1 && (args[0] == "status" || args[0] == "show") {
 		return nil
 	}
-	return fmt.Errorf("usage: /context <status|show>")
+	return errors.New("[status|show]")
 }
 
 func trustArgs(args []string) error {
 	if len(args) == 0 || len(args) == 1 && (args[0] == "allow" || args[0] == "yes" || args[0] == "grant" || args[0] == "status") {
 		return nil
 	}
-	return fmt.Errorf("usage: /trust [allow|status]")
+	return errors.New("[allow|status]")
 }
 
 func browserArgs(args []string) error {
@@ -252,5 +245,5 @@ func browserArgs(args []string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("usage: /browser [on|off|download|upgrade|remove]")
+	return errors.New("[on|off|download|upgrade|remove]")
 }

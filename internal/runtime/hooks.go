@@ -11,10 +11,9 @@ import (
 type UserInputKind string
 
 const (
-	UserInputRun          UserInputKind = "run"
-	UserInputFollowup     UserInputKind = "followup"
-	UserInputSteer        UserInputKind = "steer"
-	UserInputSideQuestion UserInputKind = "side_question"
+	UserInputRun      UserInputKind = "run"
+	UserInputFollowup UserInputKind = "followup"
+	UserInputSteer    UserInputKind = "steer"
 )
 
 type UserInputEvent struct {

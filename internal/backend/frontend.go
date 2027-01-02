@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -147,14 +146,13 @@ func (s *Service) ListTools(_ context.Context, request api.SessionRequest) ([]ap
 			mode = tools.NormalizeApprovalMode(session.ApprovalMode)
 		}
 	}
-	registered := s.registry.All()
-	result := make([]api.Tool, 0, len(registered))
-	for _, tool := range registered {
-		descriptor, err := s.registry.Descriptor(tool.Name())
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, api.Tool{Name: tool.Name(), Description: tool.Description(), Approval: tools.ApprovalPolicyLabel(mode, descriptor), ParallelSafe: descriptor.ParallelSafe})
+	catalog, err := s.registry.Catalog() // what the model is offered now
+	if err != nil {
+		return nil, err
+	}
+	result := make([]api.Tool, 0, len(catalog.Tools))
+	for _, tool := range catalog.Tools {
+		result = append(result, api.Tool{Name: tool.Name, Description: tool.Description, Approval: tools.ApprovalPolicyLabel(mode, tool), ParallelSafe: tool.ParallelSafe})
 	}
 	return result, nil
 }
@@ -231,18 +229,14 @@ func (s *Service) Health(_ context.Context) (api.HealthReport, error) {
 		err = errors.Join(probe.Close(), os.Remove(name))
 	}
 	report.Checks = append(report.Checks, healthCheck("workspace write", err))
-	for _, binary := range []string{"git", "go"} {
-		_, err := exec.LookPath(binary)
-		report.Checks = append(report.Checks, healthCheck(binary, err))
-	}
+	_, err = exec.LookPath("git")
+	report.Checks = append(report.Checks, healthCheck("git", err))
 	runtime := s.providers.GetRuntimeConfig()
 	providerErr := errors.New("provider is unavailable")
 	if runtime != nil && runtime.CredentialConfigured() {
 		providerErr = nil
 	}
 	report.Checks = append(report.Checks, healthCheck("provider credential", providerErr))
-	_, hookErr := os.Stat(filepath.Join(s.workspace, ".githooks", "pre-commit"))
-	report.Checks = append(report.Checks, healthCheck("pre-commit hook", hookErr))
 	return report, nil
 }
 

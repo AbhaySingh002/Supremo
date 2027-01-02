@@ -29,8 +29,9 @@ type sessionDeletedMsg struct {
 }
 
 type sideAnswerMsg struct {
-	answer string
-	err    error
+	question string
+	answer   string
+	err      error
 }
 
 type kryptonResultMsg struct{ err error }
@@ -46,7 +47,7 @@ type diffRenderedMsg struct{ rendered string }
 // openSessions shows the saved chats of this workspace.
 func (m *Model) openSessions() tea.Cmd {
 	m.openSurface(surfaceSessions)
-	m.catalogBusy = true
+	m.catalogBusy, m.catalogNote = true, ""
 	return loadSessionsCmd(m.ctx, m.client)
 }
 
@@ -64,21 +65,10 @@ func (m *Model) switchSession(session api.Session) tea.Cmd {
 	m.queue, m.todos, m.agents = nil, nil, nil
 	m.deltas.text, m.deltas.reasoning = "", ""
 	m.refreshing, m.refreshAgain, m.resync = false, false, false
-	m.pendingInteraction, m.used = "", false
+	m.stopSide()
+	m.pendingInteraction, m.used, m.side = "", false, sidePanel{}
 	m.resetFeed()
 	return tea.Batch(m.closeSurface(), initializeClientCmd(m.ctx, m.client, session.ID, m.sessionEpoch))
-}
-
-func (m *Model) openSideQuestion(query string) tea.Cmd {
-	m.openSurface(surfaceSideQuestion)
-	m.sideAnswer = ""
-	m.overlayInput.Placeholder = "Ask about this chat without taking action"
-	if query == "" {
-		return m.overlayInput.Focus()
-	}
-	m.overlayInput.SetValue(query)
-	m.sideLoading = true
-	return sideAnswerCmd(m.ctx, m.client, m.session.ID, query)
 }
 
 func loadSessionsCmd(ctx context.Context, client api.Client) tea.Cmd {
@@ -110,10 +100,13 @@ func deleteSessionCmd(ctx context.Context, client api.Client, target, current ap
 func sideAnswerCmd(ctx context.Context, client api.Client, sessionID, question string) tea.Cmd {
 	return func() tea.Msg {
 		if client == nil {
-			return sideAnswerMsg{err: errBackendUnavailable}
+			return sideAnswerMsg{question: question, err: errBackendUnavailable}
 		}
 		answer, err := client.AnswerSideQuestion(ctx, api.SideQuestionRequest{SessionID: sessionID, Question: question})
-		return sideAnswerMsg{answer: answer.Answer, err: err}
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return sideAnswerMsg{question: question, answer: answer.Answer, err: err}
 	}
 }
 
@@ -196,17 +189,7 @@ func (m Model) updateDialogResult(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		return m, loadSessionsCmd(m.ctx, m.client)
 	case sideAnswerMsg:
-		m.sideLoading = false
-		if msg.err != nil {
-			m.overlayError = msg.err.Error()
-			return m, nil
-		}
-		m.sideAnswer, m.overlayError = msg.answer, ""
-		m.overlayInput.Reset()
-		m.overlayInput.Placeholder = "Ask another side question"
-		if m.surface == surfaceSideQuestion {
-			return m, m.overlayInput.Focus()
-		}
+		return m.updateSideAnswer(msg), nil
 	case kryptonResultMsg:
 		if msg.err != nil {
 			m.overlayError = msg.err.Error()
@@ -285,23 +268,12 @@ func (m Model) updateOverlayKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m.updateFocused(msg)
 	}
 	value := strings.TrimSpace(m.overlayInput.Value())
-	if m.surface == surfaceKrypton {
-		if value != "KRYPTON" {
-			m.overlayError = "Type KRYPTON exactly to confirm workspace-state removal."
-			return m, nil
-		}
-		m.overlayError = ""
-		return m, kryptonCmd(m.ctx, m.purge)
-	}
-	if m.sideLoading {
+	if value != "KRYPTON" {
+		m.overlayError = "Type KRYPTON exactly to confirm workspace-state removal."
 		return m, nil
 	}
-	if value == "" {
-		m.overlayError = "Ask a question before sending it."
-		return m, nil
-	}
-	m.sideLoading, m.overlayError = true, ""
-	return m, sideAnswerCmd(m.ctx, m.client, m.session.ID, value)
+	m.overlayError = ""
+	return m, kryptonCmd(m.ctx, m.purge)
 }
 
 // scrollViewer moves a full-screen reader.

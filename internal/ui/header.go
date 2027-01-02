@@ -158,6 +158,7 @@ func (m Model) versionLabel() string {
 
 // topRows is the bar that stays at the top while the chat scrolls.
 func (m Model) topRows() []string {
+	m.side.open = false // the bar spans the chat and the panel beside it
 	if m.height < 12 {
 		return nil
 	}

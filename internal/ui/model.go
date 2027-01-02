@@ -127,8 +127,7 @@ type surfaceState struct {
 	pendingInteraction string
 	overlayInput       textinput.Model
 	overlayError       string
-	sideAnswer         string
-	sideLoading        bool
+	side               sidePanel
 	diffViewport       viewport.Model
 	diffSummary        string
 }
@@ -268,6 +267,8 @@ func (m *Model) restyle() {
 	input.Cursor.Blink, input.Cursor.Color = true, nil
 	m.input.SetStyles(input)
 	components.StyleTextInput(&m.overlayInput)
+	components.StyleTextInput(&m.side.input)
+	m.renderSideAnswer()
 	m.spinner.Spinner = pulse(st.Ascii, m.brain.still)
 	m.help.Styles.ShortKey, m.help.Styles.FullKey = st.Text, st.Text
 	m.help.Styles.ShortDesc, m.help.Styles.FullDesc = st.Muted, st.Muted
@@ -341,7 +342,7 @@ func pulse(ascii, still bool) spinner.Spinner {
 
 // busy reports whether anything on screen is animated.
 func (m Model) busy() bool {
-	return m.brainMoving() || m.browser != nil && m.browser.action != "" || m.active != nil || m.sideLoading || m.catalogBusy || m.credential != nil && m.credential.loading
+	return m.brainMoving() || m.browser != nil && m.browser.action != "" || m.active != nil || m.side.loading || m.catalogBusy || m.credential != nil && m.credential.loading
 }
 
 // openSurface gives a dialog the input focus.
@@ -360,7 +361,7 @@ func (m *Model) closeSurface() tea.Cmd {
 		m.credential.clear()
 	}
 	m.surface, m.selector, m.credential, m.approval, m.planQuestion, m.browser = surfaceNone, nil, nil, nil, nil, nil
-	m.catalogBusy, m.sideLoading, m.overlayError = false, false, ""
+	m.catalogBusy, m.overlayError = false, ""
 	m.overlayInput.Reset()
 	m.overlayInput.Blur()
 	m.diffViewport.SetContent("")
@@ -381,6 +382,7 @@ func (m *Model) layout() {
 	m.help.SetWidth(m.textWidth())
 	m.diffViewport.SetWidth(m.textWidth())
 	m.diffViewport.SetHeight(max(1, m.height-len(m.topRows())-3))
+	m.renderSideAnswer()
 	if m.selector != nil {
 		m.selector.SetSize(m.cardWidth()-m.styles.Overlay.GetHorizontalFrameSize(), m.cardHeight()-m.styles.Overlay.GetVerticalFrameSize())
 	}

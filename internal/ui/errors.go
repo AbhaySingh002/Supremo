@@ -40,17 +40,10 @@ func parseUserError(raw string) userError {
 		}
 
 	case strings.HasPrefix(lower, "usage: /"):
-		cmd := strings.TrimPrefix(text, "usage: ")
-		fields := strings.Fields(cmd)
-		cmdName := "/help"
-		if len(fields) > 0 {
-			cmdName = fields[0]
-		}
-		return userError{
-			Title:       "Invalid command syntax: " + cmd,
-			Explanation: "Command was provided with unexpected or incomplete arguments.",
-			Action:      "Run " + cmdName + " or type /help to view valid parameters.",
-		}
+		return userError{Title: "Use it like this: " + strings.TrimPrefix(text, "usage: ")}
+
+	case strings.HasPrefix(lower, "unknown command /"):
+		return userError{Title: "There is no command " + strings.TrimPrefix(text, "unknown command "), Action: "Press ctrl+p to see every command."}
 
 	case strings.Contains(lower, "needs an api key") || strings.Contains(lower, "key needed") || strings.Contains(lower, "unauthorized") || strings.Contains(lower, "401") || strings.Contains(lower, "invalid_api_key"):
 		return userError{

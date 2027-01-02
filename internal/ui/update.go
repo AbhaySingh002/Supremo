@@ -178,7 +178,9 @@ func (m Model) updateFocused(msg tea.Msg) (Model, tea.Cmd) {
 		*m.selector, cmd = m.selector.Update(msg)
 	case m.credential != nil:
 		cmd = m.credential.Update(msg)
-	case m.surface == surfaceSideQuestion || m.surface == surfaceKrypton:
+	case m.surface == surfaceSideQuestion:
+		m.side.input, cmd = m.side.input.Update(msg)
+	case m.surface == surfaceKrypton:
 		m.overlayInput, cmd = m.overlayInput.Update(msg)
 	case m.surface == surfaceNone:
 		m.input, cmd = m.input.Update(msg)
@@ -266,6 +268,9 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		if m.active != nil {
 			return m.interrupt(false)
 		}
+		if m.surface == surfaceSideQuestion {
+			return m, m.closeSide()
+		}
 		return m, m.closeSurface()
 	}
 	switch m.surface {
@@ -285,7 +290,9 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}
 		cmd := scrollViewer(&m.diffViewport, msg, m.keys.Viewer)
 		return m, cmd
-	case surfaceSideQuestion, surfaceKrypton:
+	case surfaceSideQuestion:
+		return m.updateSideKey(msg)
+	case surfaceKrypton:
 		return m.updateOverlayKey(msg)
 	case surfaceBrowser:
 		return m.updateBrowserKey(msg)
@@ -385,7 +392,11 @@ func (m Model) updateComposerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			m.palette, cmd = m.palette.Update(msg)
 			return m, cmd
 		case keyIs(msg, "tab"), keyIs(msg, "enter") && !m.exactCommandInput():
-			return m, m.completeSelectedCommand()
+			cmd := m.completeSelectedCommand()
+			if _, _, err := m.registry.Parse(m.input.Value()); keyIs(msg, "enter") && err == nil {
+				return m.submitInput() // nothing more to fill in
+			}
+			return m, cmd
 		case keyIs(msg, "esc"):
 			m.paletteOpen = false
 			return m, nil
@@ -417,6 +428,9 @@ func (m Model) updateComposerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}
 		return m.submitInput()
 	case keyIs(msg, "tab"):
+		if m.sideBeside() {
+			return m, m.openSide("")
+		}
 		return m, nil
 	}
 	if handled, cmd := m.navigateInputHistory(msg); handled {
@@ -568,12 +582,20 @@ func (m Model) submitWhileRunning(input string) (Model, tea.Cmd) {
 	case "/deny":
 		m.resetComposer()
 		return m, respond(api.RespondInteractionRequest{Decision: "deny", Reason: strings.TrimSpace(strings.TrimPrefix(input, "/deny"))})
-	case "/strict", "/batman", "/superman", "/mode", "/help", "/activity":
+	case "/btw", "/help", "/diff", "/copy", "/tasks", "/browser":
+		if handled, cmd := m.localCommand(input); handled {
+			return m, cmd
+		}
+	case "/strict", "/batman", "/superman", "/mode", "/activity", "/tools", "/usage", "/context", "/doctor", "/debug", "/export":
 		m.resetComposer()
+		m.appendEntry(entryCommand, input)
 		return m, executeCommandCmd(m.ctx, m.client, m.registry, m.session, m.trusted, input, 0)
 	}
 	m.paletteOpen = false
-	m.hint = "Finish or stop the current run first (esc)."
+	m.hint = strings.Fields(input)[0] + " has to wait for the current run. Press esc to stop it."
+	if _, _, err := m.registry.Parse(input); err != nil {
+		m.hint = parseUserError(err.Error()).Title
+	}
 	return m, nil
 }
 
@@ -593,12 +615,22 @@ func (m *Model) localCommand(input string) (bool, tea.Cmd) {
 	case input == "/plan":
 		m.setPlanDraft(!m.planDraft)
 		return true, nil
-	case fields[0] == "/resume" && alone, input == "/session", input == "/session list", input == "/delete-session":
+	case fields[0] == "/resume" && alone, input == "/session", input == "/session list":
 		m.resetComposer()
 		return true, m.openSessions()
-	case fields[0] == "/side":
+	case input == "/delete-session":
 		m.resetComposer()
-		return true, m.openSideQuestion(strings.TrimSpace(strings.TrimPrefix(input, "/side")))
+		open := m.openSessions()
+		m.catalogNote = "Move to a chat and press ctrl+d to delete it."
+		return true, open
+	case input == "/tasks":
+		m.resetComposer()
+		m.appendEntry(entryCommand, input)
+		m.appendEntry(entryStatus, m.tasksText())
+		return true, nil
+	case fields[0] == "/btw":
+		m.resetComposer()
+		return true, m.openSide(strings.TrimSpace(strings.TrimPrefix(input, "/btw")))
 	case input == "/krypton":
 		m.resetComposer()
 		m.openSurface(surfaceKrypton)
@@ -736,7 +768,7 @@ func (m Model) afterRun(cmd tea.Cmd) (Model, tea.Cmd) {
 	if m.quitWhenIdle {
 		return m.quit()
 	}
-	if len(m.queue) == 0 {
+	if len(m.queue) == 0 || m.active != nil { // a command used during a run ends no run
 		return m, cmd
 	}
 	next := m.queue[0]

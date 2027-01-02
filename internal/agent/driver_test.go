@@ -602,75 +602,67 @@ func TestDriverFollowupIsOwnTurn(t *testing.T) {
 	}
 }
 
-func TestDriverSideQuestionQueuesBehindActiveRun(t *testing.T) {
-	life := &driverLifecycle{}
-	started := make(chan struct{})
-	release := make(chan struct{})
-	var inflight, max atomic.Int32
-	provider := &scriptedProvider{chat: func(ctx context.Context, n int, _ *models.Prompt) (*providers.Completion, error) {
-		cur := inflight.Add(1)
-		for {
-			old := max.Load()
-			if cur <= old || max.CompareAndSwap(old, cur) {
-				break
-			}
+func TestSideQuestionAnswersDuringARunAndLeavesNoTrace(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var side *models.Prompt
+	provider := &scriptedProvider{chat: func(ctx context.Context, n int, prompt *models.Prompt) (*providers.Completion, error) {
+		if n > 0 {
+			side = prompt
+			return &providers.Completion{Text: " side-done "}, nil
 		}
-		if n == 0 {
-			close(started)
-			select {
-			case <-release:
-			case <-ctx.Done():
-				inflight.Add(-1)
-				return nil, ctx.Err()
-			}
-			inflight.Add(-1)
-			return &providers.Completion{Text: "run-done"}, nil
-		}
-		inflight.Add(-1)
-		return &providers.Completion{Text: "side-done"}, nil
+		close(started)
+		<-release
+		return &providers.Completion{Text: "run-done"}, nil
 	}}
-	worker, session := driverAgent(t, provider, &probeTool{}, life)
-	first := make(chan string, 1)
-	second := make(chan string, 1)
+	worker, session := driverAgent(t, provider, &probeTool{}, &driverLifecycle{})
+	done := make(chan string, 1)
 	go func() {
-		text, err := worker.Run(context.Background(), session, "run question")
-		if err != nil {
-			t.Errorf("run: %v", err)
-		}
-		first <- text
+		text, _ := worker.Run(context.Background(), session, "run question")
+		done <- text
 	}()
-	select {
-	case <-started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("run did not start")
+	<-started
+	answer, err := worker.AnswerSideQuestion(context.Background(), session.ID, "side question")
+	if err != nil || answer != "side-done" {
+		t.Fatalf("answer %q, %v", answer, err)
 	}
-	go func() {
-		text, err := worker.AnswerSideQuestion(context.Background(), session.ID, "side question")
-		if err != nil {
-			t.Errorf("side: %v", err)
-		}
-		second <- text
-	}()
-	time.Sleep(50 * time.Millisecond)
+	if last := side.Messages[len(side.Messages)-1]; last.Content != "side question" || side.Reminder != "" || len(side.ToolDefinitions) != 0 {
+		t.Fatalf("request: last %+v, reminder %q, %d tools", last, side.Reminder, len(side.ToolDefinitions))
+	}
 	close(release)
-	if got := <-first; got != "run-done" {
-		t.Fatalf("run result=%q", got)
-	}
-	if got := <-second; got != "side-done" {
-		t.Fatalf("side result=%q", got)
-	}
-	if max.Load() != 1 {
-		t.Fatalf("overlapping provider calls=%d", max.Load())
-	}
-	if provider.calls != 2 {
-		t.Fatalf("provider calls=%d", provider.calls)
+	if got := <-done; got != "run-done" {
+		t.Fatalf("the run ended with %q", got)
 	}
 	reloaded := &Session{ID: session.ID}
 	if err := worker.syncSessionSurface(context.Background(), reloaded); err != nil {
 		t.Fatal(err)
 	}
-	if countEvents(reloaded, EventTurnStart) != 2 {
+	for _, message := range reloaded.DeriveMessages() {
+		if strings.Contains(message.Content, "side") {
+			t.Fatalf("the side question was saved: %+v", message)
+		}
+	}
+	if countEvents(reloaded, EventTurnStart) != 1 {
 		t.Fatalf("turns=%d", countEvents(reloaded, EventTurnStart))
+	}
+}
+
+func TestAnsweredMessagesDropsARunningToolCall(t *testing.T) {
+	user := models.Message{Role: models.RoleUser, Content: "q"}
+	calls := models.Message{Role: models.RoleAssistant, ToolCalls: []models.ToolCall{{ID: "a"}, {ID: "b"}}}
+	result := models.Message{Role: models.RoleTool, ToolCallID: "a"}
+	for name, test := range map[string]struct {
+		messages []models.Message
+		want     int
+	}{
+		"empty":        {nil, 0},
+		"plain":        {[]models.Message{user}, 1},
+		"running":      {[]models.Message{user, calls}, 1},
+		"half done":    {[]models.Message{user, calls, result}, 1},
+		"all answered": {[]models.Message{user, calls, result, result}, 4},
+	} {
+		if got := len(answeredMessages(test.messages)); got != test.want {
+			t.Errorf("%s: kept %d, want %d", name, got, test.want)
+		}
 	}
 }
 

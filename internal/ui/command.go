@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/AbhaySingh002/supremo/internal/api"
 	"github.com/AbhaySingh002/supremo/internal/commands"
+	"github.com/AbhaySingh002/supremo/internal/ui/components"
 )
 
 func executeCommandCmd(ctx context.Context, client api.Client, registry *commands.Registry, session api.Session, trusted bool, input string, id int) tea.Cmd {
@@ -63,8 +65,6 @@ func executeCommandCmd(ctx context.Context, client api.Client, registry *command
 			result.session, result.err, result.output = updated, callErr, "Renamed chat session to "+name+"."
 		case commands.Plan:
 			result = executePlanIntent(ctx, client, result)
-		case commands.Tasks:
-			result.output = fmt.Sprintf("Active session: %s\nPlan Mode: %s", session.ID, onOff(session.PlanMode))
 		case commands.UX:
 			result = executeUXIntent(ctx, client, result)
 		case commands.DryRun:
@@ -139,7 +139,7 @@ func executeCommandCmd(ctx context.Context, client api.Client, registry *command
 		case commands.Config:
 			result = executeConfigIntent(ctx, client, result)
 		case commands.Context:
-			status, callErr := client.ContextStatus(ctx, api.ContextStatusRequest{SessionID: session.ID, Detailed: intent.Args[0] == "show"})
+			status, callErr := client.ContextStatus(ctx, api.ContextStatusRequest{SessionID: session.ID, Detailed: len(intent.Args) > 0 && intent.Args[0] == "show"})
 			result.err, result.output = callErr, formatContext(status)
 
 		case commands.Cancel:
@@ -173,7 +173,7 @@ func setPlanModeCmd(ctx context.Context, client api.Client, session api.Session,
 
 func backendIntent(kind commands.Kind) bool {
 	switch kind {
-	case commands.Help, commands.Copy, commands.Exit, commands.Krypton, commands.Diff, commands.SideQuestion, commands.Approve, commands.Deny, commands.Trust, commands.Browser:
+	case commands.Help, commands.Copy, commands.Exit, commands.Krypton, commands.Diff, commands.SideQuestion, commands.Approve, commands.Deny, commands.Trust, commands.Browser, commands.Tasks:
 		return false
 	default:
 		return true
@@ -289,7 +289,6 @@ func executeUXIntent(ctx context.Context, client api.Client, result commandResul
 	switch result.intent.Args[0] {
 	case "checklist":
 		request.Checklist = &enabled
-
 	case "retry":
 		request.ProviderRetry = &enabled
 	}
@@ -331,7 +330,8 @@ func executeConfigIntent(ctx context.Context, client api.Client, result commandR
 }
 
 func exportSnapshot(snapshot api.SessionSnapshot, filename string) (string, error) {
-	if filename == "" {
+	named := filename != ""
+	if !named {
 		filename = "supremo-chat-" + strings.ReplaceAll(snapshot.Session.ID, "/", "-") + ".md"
 	}
 	if !strings.HasSuffix(filename, ".md") {
@@ -355,7 +355,19 @@ func exportSnapshot(snapshot api.SessionSnapshot, filename string) (string, erro
 		}
 		fmt.Fprintf(&out, "### %s\n\n%s\n\n", label, text)
 	}
-	if err := os.WriteFile(filename, []byte(out.String()), 0o644); err != nil {
+	flags := os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	if named {
+		flags = os.O_CREATE | os.O_WRONLY | os.O_EXCL // never over a file of the user's
+	}
+	file, err := os.OpenFile(filename, flags, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		return filename + " already exists. Choose another name: /export <file>", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	_, writeErr := file.WriteString(out.String())
+	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return "", err
 	}
 	return "Chat exported successfully to " + filename, nil
@@ -372,7 +384,8 @@ func messageText(message api.Message) string {
 func formatTools(items []api.Tool) string {
 	var out strings.Builder
 	for _, item := range items {
-		fmt.Fprintf(&out, "%-20s %-18s %s\n", item.Name, item.Approval, item.Description)
+		purpose, _, _ := strings.Cut(item.Description, ". ")
+		fmt.Fprintf(&out, "%-18s %-19s %s\n", item.Name, item.Approval, components.Truncate(strings.TrimSuffix(purpose, "."), 50))
 	}
 	return strings.TrimSpace(out.String())
 }
@@ -444,9 +457,21 @@ func formatContext(value api.ContextStatus) string {
 		return "No context has been compiled for this chat yet."
 	}
 	var out strings.Builder
-	fmt.Fprintf(&out, "Context %s\nInput capacity: %d/%d tokens; output reserve %d\nWorking set: %d items (generation %d)", value.RequestID, value.EstimatedUsed, value.InputBudget, value.OutputReserve, value.WorkingSetItems, value.Generation)
+	fmt.Fprintf(&out, "Context: %s of %s tokens used (%d%%), %s kept free for the answer", formatTokens(value.EstimatedUsed), formatTokens(value.InputBudget), value.EstimatedUsed*100/max(1, value.InputBudget), formatTokens(value.OutputReserve))
+	tokens, counts, kinds := map[string]int{}, map[string]int{}, []string{}
 	for _, item := range value.Items {
-		fmt.Fprintf(&out, "\n- %s %s: %s (%d tokens, %s)", item.Layer, item.Kind, item.ID, item.Tokens, item.Reason)
+		if counts[item.Kind] == 0 {
+			kinds = append(kinds, item.Kind)
+		}
+		tokens[item.Kind] += item.Tokens
+		counts[item.Kind]++
+	}
+	for _, kind := range kinds {
+		name := strings.ReplaceAll(kind, "_", " ")
+		if counts[kind] > 1 {
+			name += fmt.Sprintf(" × %d", counts[kind])
+		}
+		fmt.Fprintf(&out, "\n- %s: %s tokens", name, formatTokens(tokens[kind]))
 	}
 	return out.String()
 }
@@ -464,4 +489,27 @@ func onOff(value bool) string {
 func planWorkflowOutput(output string) bool {
 	output = strings.TrimSpace(output)
 	return strings.HasPrefix(output, "# Plan:") || strings.Contains(output, "\n# Plan:")
+}
+
+// tasksText lists what is open in this chat: checklist, subagents, and queue.
+func (m Model) tasksText() string {
+	lines := []string{"Plan Mode is " + onOff(m.session.PlanModeActive()) + "."}
+	for _, todo := range m.todos {
+		mark := map[string]string{"completed": m.styles.Glyph("✓", "+"), "in_progress": m.styles.Glyph("●", "*")}[todo.Status]
+		if mark == "" {
+			mark = m.styles.Glyph("○", "-")
+		}
+		lines = append(lines, mark+" "+todo.Content)
+	}
+	for _, agent := range m.agents {
+		lines = append(lines, "subagent "+agent.Label+": "+agent.Status)
+	}
+	for _, message := range m.queue {
+		first, _, _ := strings.Cut(message, "\n")
+		lines = append(lines, "queued: "+first)
+	}
+	if len(lines) == 1 {
+		lines = append(lines, "No checklist, subagents, or queued messages.")
+	}
+	return strings.Join(lines, "\n")
 }

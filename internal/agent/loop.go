@@ -66,30 +66,50 @@ func (a *Agent) RunAccepted(ctx context.Context, session *Session, request RunRe
 	return result.Text, nil
 }
 
-// AnswerSideQuestion answers from existing session memory without tools or writes.
+// AnswerSideQuestion answers from a copy of the chat as it is now. It uses no
+// tools, saves nothing, and does not wait for a turn that is running.
 func (a *Agent) AnswerSideQuestion(ctx context.Context, sessionID, question string) (string, error) {
 	question = strings.TrimSpace(question)
 	if question == "" {
 		return "", fmt.Errorf("side question cannot be empty")
 	}
-	a.hooks.NotifyUserInput(runtime.UserInputSideQuestion)
-	session := &Session{ID: sessionID}
-	if err := a.syncSessionSurface(ctx, session); err != nil {
+	prepared, err := a.prepareContext(ctx, ContextRequest{Session: &Session{ID: sessionID}, Profile: protocol.SideAnswer, Mode: tools.ToolModeSide})
+	if err != nil {
+		return "", fmt.Errorf("read the chat: %w", err)
+	}
+	prompt := prepared.Prompt // never committed: this request leaves no trace
+	prompt.Reminder = ""      // describes the running request, not this question
+	prompt.Messages = append(answeredMessages(prompt.Messages), models.Message{Role: models.RoleUser, Content: question})
+	if err := freezeProviderRequest(prompt); err != nil {
 		return "", err
 	}
-	if err := a.repairAndFold(ctx, session); err != nil {
+	// shortcut: a chat too long for the model is refused by the provider;
+	// compact a copy here if that is common.
+	completion, err := a.provider.Chat(ctx, prompt)
+	if err != nil {
 		return "", err
 	}
-	out := a.enqueueAndDrive(ctx, newTurnRequest(session, models.Message{Role: models.RoleUser, Content: question}, turnConfig{
-		stream: false, sideAnswer: true,
-		makeRequest: func() ContextRequest {
-			return ContextRequest{Session: session, Profile: protocol.SideAnswer, Mode: tools.ToolModeSide}
-		},
-	}))
-	if out.Err != nil {
-		return "", fmt.Errorf("side answer response: %w", out.Err)
+	if completion == nil || strings.TrimSpace(completion.Text) == "" {
+		return "", errors.New("the model gave no answer; try asking again")
 	}
-	return out.Text, nil
+	return strings.TrimSpace(completion.Text), nil
+}
+
+// answeredMessages drops a trailing tool call that is still running: providers
+// reject a call without its result.
+func answeredMessages(messages []models.Message) []models.Message {
+	results := 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		switch {
+		case messages[i].Role == models.RoleTool:
+			results++
+		case len(messages[i].ToolCalls) > results:
+			return messages[:i:i]
+		default:
+			return messages
+		}
+	}
+	return messages
 }
 
 func (a *Agent) nameSession(session *Session, firstRequest string) error {

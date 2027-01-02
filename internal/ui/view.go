@@ -44,7 +44,7 @@ func (m Model) screen() screenLayout {
 // modal reports whether the open dialog takes the whole screen. Questions
 // from a run do not: they are answered with the conversation in view.
 func (m Model) modal() bool {
-	return m.surface != surfaceNone && m.surface != surfaceApproval && m.surface != surfacePlanQuestion
+	return m.surface != surfaceNone && m.surface != surfaceApproval && m.surface != surfacePlanQuestion && m.surface != surfaceSideQuestion
 }
 
 func (m Model) View() tea.View {
@@ -68,14 +68,23 @@ func (m Model) View() tea.View {
 	if len(rows) > screen.feedRows {
 		rows = rows[:screen.feedRows]
 	}
-	rows = append(append(append([]string(nil), screen.top...), rows...), screen.bottom...)
-	if margin := strings.Repeat(" ", m.gutter()); margin != "" {
+	indent := func(rows []string, margin int) []string {
+		out := make([]string, len(rows))
 		for i, row := range rows {
 			if row != "" {
-				rows[i] = margin + row
+				row = strings.Repeat(" ", margin) + row
 			}
+			out[i] = row
 		}
+		return out
 	}
+	rows = indent(append(append([]string(nil), rows...), screen.bottom...), m.gutter())
+	if m.sideBeside() {
+		rows = m.besideSide(rows)
+	}
+	full := m
+	full.side.open = false
+	rows = append(indent(screen.top, full.gutter()), rows...)
 	v.Content = strings.Join(rows, "\n")
 	if m.styles.Ascii {
 		v.Content = ansi.Strip(v.Content)
@@ -242,16 +251,12 @@ func (m Model) dialogView() string {
 			return m.approval.View(min(100, m.textWidth()), min(18, height))
 		}
 	case surfaceSideQuestion:
-		body := []string{m.styles.Muted.Render("Answers use this chat only. No tools or workspace changes."), m.overlayInput.View()}
-		if m.sideLoading {
-			body = append(body, waiting("Answering…"))
-		} else if m.sideAnswer != "" {
-			body = append(body, "", m.renderAnswer(m.sideAnswer, true))
+		if !m.sideBeside() {
+			return m.sideCard()
 		}
-		return card(m.styles.Overlay, m.styles.Title.Render("Side question"), append(body, m.styles.Muted.Render("enter ask · esc close"))...)
 	case surfaceKrypton:
 		return card(m.styles.Modal, m.styles.Error.Render("Remove Supremo state"),
-			"This clears your current session memory and scratchpad.", m.overlayInput.View(), m.styles.Muted.Render("enter confirm · esc cancel"))
+			components.Wrap("This deletes every saved chat and all Supremo data of this folder, then exits. Your project files stay as they are.", max(1, width-m.styles.Modal.GetHorizontalFrameSize())), m.overlayInput.View(), m.styles.Muted.Render("enter confirm · esc cancel"))
 	case surfaceBrowser:
 		return card(m.styles.Overlay, "", m.browserView(min(width, 80)-m.styles.Overlay.GetHorizontalFrameSize()))
 	case surfaceHelp:
@@ -267,7 +272,11 @@ func (m Model) diffView() string {
 }
 
 func (m Model) composerPrompt() string {
-	prompt := m.styles.Accent.Render(m.styles.Glyph("❯", ">"))
+	style := m.styles.Accent
+	if m.surface == surfaceSideQuestion {
+		style = m.styles.Dim // the panel has the keyboard
+	}
+	prompt := style.Render(m.styles.Glyph("❯", ">"))
 	if m.planDraft {
 		prompt = m.styles.Accent.Render("plan") + " " + prompt
 	}

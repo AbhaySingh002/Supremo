@@ -142,7 +142,7 @@ supremo
 | `/tasks` | Inspect durable tasks, checklists, and plan state |
 | `/resume` / `/session` | Search, switch, or delete earlier chats |
 | `/new` | Start a new chat |
-| `/rewind` | Revert workspace files to checkpoints |
+| `/btw [question]` | Ask a quick question beside the chat, even during a run |
 | `/doctor` / `/debug` | Verify workspace, tool, and provider connectivity |
 | `/init` | Index workspace guidelines |
 

@@ -35,11 +35,9 @@ func TestParseUserError(t *testing.T) {
 			wantActionPart:  "Copy and paste",
 		},
 		{
-			name:            "command usage",
-			raw:             "usage: /mode [strict|batman|superman]",
-			wantTitle:       "Invalid command syntax: /mode [strict|batman|superman]",
-			wantExplanation: "Command was provided with unexpected or incomplete arguments.",
-			wantActionPart:  "/mode or type /help",
+			name:      "command usage",
+			raw:       "usage: /mode [strict|batman|superman]",
+			wantTitle: "Use it like this: /mode [strict|batman|superman]",
 		},
 		{
 			name:            "missing api key",

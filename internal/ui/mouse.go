@@ -79,6 +79,15 @@ func (m Model) updateMouse(msg tea.MouseMsg) (Model, tea.Cmd) {
 			return clicked, cmd
 		}
 	}
+	if _, moving := msg.(tea.MouseMotionMsg); !moving && m.sideBeside() && mouse.X >= m.chatColumns() && mouse.Y >= len(screen.top) && (m.feed.selection == nil || !m.feed.selection.dragging) {
+		if _, ok := msg.(tea.MouseClickMsg); ok && m.surface == surfaceNone {
+			return m, m.openSide("")
+		}
+		return m, nil
+	}
+	if _, ok := msg.(tea.MouseClickMsg); ok && m.surface == surfaceSideQuestion && m.sideBeside() && mouse.Y >= len(screen.top)+screen.feedRows {
+		return m, m.leaveSide() // the prompt was clicked
+	}
 	if screen.modal {
 		return m, nil
 	}
@@ -164,7 +173,10 @@ func (m Model) updateWheel(msg tea.MouseMsg, screen screenLayout) (Model, tea.Cm
 	default:
 		return m, nil
 	}
+	beside := m.sideBeside() && msg.Mouse().X >= m.chatColumns()
 	switch {
+	case beside || m.surface == surfaceSideQuestion && !m.sideBeside() && msg.Mouse().Y >= len(screen.top)+screen.feedRows:
+		m.scrollSide(delta)
 	case m.surface == surfaceDiff:
 		m.diffViewport.SetYOffset(m.diffViewport.YOffset() + delta)
 	case m.selector != nil:

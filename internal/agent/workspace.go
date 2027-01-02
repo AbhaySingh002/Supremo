@@ -36,9 +36,6 @@ func InitializeWorkspace(root string) (string, error) {
 	if module, ok := goModule(root); ok {
 		fmt.Fprintf(&snapshot, "- Go module: `%s`\n", module)
 	}
-	if exists(root, "Makefile") {
-		snapshot.WriteString("- Validation: `make precommit`\n")
-	}
 	if exists(root, "SUPREMO.md") || exists(root, "AGENTS.md") {
 		snapshot.WriteString("- Repository instructions are loaded into agent context.\n")
 	}

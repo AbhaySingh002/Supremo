@@ -27,7 +27,6 @@ type turnConfig struct {
 	makeRequest func() ContextRequest
 	stream      bool
 	taskID      string
-	sideAnswer  bool
 }
 
 // Inbox holds pending next-turn and next-step work.

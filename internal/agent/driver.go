@@ -200,7 +200,7 @@ func (a *Agent) runTurn(ctx context.Context, req *TurnRequest) (out TurnResult) 
 			return a.finishTurn(turnCtx, session, turn, "error", out)
 		}
 	}
-	if !req.Config.sideAnswer && strings.TrimSpace(req.Message.Content) != "" {
+	if strings.TrimSpace(req.Message.Content) != "" {
 		if err := a.recordObjective(turnCtx, session, req.Message.Content); err != nil {
 			out.Err = fmt.Errorf("persist objective: %w", err)
 			return a.finishTurn(turnCtx, session, turn, "error", out)
@@ -299,9 +299,6 @@ func (a *Agent) runStep(ctx context.Context, session *Session, cfg turnConfig) (
 		parsed.TurnProgress = parser.ExtractAssistantTurnProgress(completion.Text)
 	}
 	assistant := models.Message{Role: models.RoleAssistant, Content: completion.Text, ToolCalls: append([]models.ToolCall(nil), parsed.ToolCalls...), TurnProgress: parsed.TurnProgress}
-	if cfg.sideAnswer {
-		assistant.Content = strings.TrimSpace(completion.Text)
-	}
 	if err := a.appendAssistantMessage(ctx, session, cfg, assistant, completion.SourceEventSeqs); err != nil {
 		return stepFatal, parsed, "", err
 	}
@@ -379,16 +376,7 @@ func (a *Agent) completeStep(ctx context.Context, session *Session, request Cont
 		completion, err = a.completeWithRetry(ctx, session, prompt, cfg.stream, func(completion *providers.Completion) error {
 			var parseErr error
 			parsed, parseErr = a.parseCompletion(prompt, completion)
-			if parseErr != nil {
-				return parseErr
-			}
-			if cfg.sideAnswer {
-				if len(parsed.ToolCalls) > 0 || strings.TrimSpace(completion.Text) == "" {
-					return fmt.Errorf("side answer requested an action instead of answering from context")
-				}
-				return nil
-			}
-			return nil
+			return parseErr
 		})
 		if !providers.IsContextOverflow(err) {
 			break
@@ -476,7 +464,7 @@ func (a *Agent) finishTools(ctx context.Context, session *Session, cfg turnConfi
 }
 
 func (a *Agent) appendConfigured(ctx context.Context, session *Session, cfg turnConfig, message models.Message) error {
-	if cfg.sideAnswer || cfg.taskID != "" {
+	if cfg.taskID != "" {
 		return a.appendMessageForTask(ctx, session, cfg.taskID, message)
 	}
 	return a.appendMessage(ctx, session, message)
