@@ -1,12 +1,11 @@
 package providers
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -294,17 +293,8 @@ func streamOpenAICompatible(
 		}
 		return receive(event)
 	}
-	scanner := bufio.NewScanner(io.LimitReader(body, maxResponseBytes))
-	scanner.Buffer(make([]byte, 4096), maxResponseBytes)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if data == "" || data == "[DONE]" {
-			continue
-		}
+	finished := false
+	err = eachEvent(body, &finished, func(data string) error {
 		var event struct {
 			Choices []struct {
 				Delta struct {
@@ -319,9 +309,20 @@ func streamOpenAICompatible(
 				PromptTokens     int `json:"prompt_tokens"`
 				CompletionTokens int `json:"completion_tokens"`
 			} `json:"usage"`
+			Error *struct {
+				Code    json.RawMessage `json:"code"` // a number or a word
+				Message string          `json:"message"`
+			} `json:"error"`
 		}
 		if err := json.Unmarshal([]byte(data), &event); err != nil {
 			return fmt.Errorf("decode openai-compatible stream event: %w", err)
+		}
+		if event.Error != nil {
+			code, err := strconv.Atoi(strings.Trim(string(event.Error.Code), `"`))
+			if err != nil {
+				code = http.StatusBadGateway // the request itself had been accepted
+			}
+			return (&httpStatusError{code: code, status: fmt.Sprintf("%d %s", code, http.StatusText(code)), body: event.Error.Message}).AsProviderFailure()
 		}
 		if event.Usage.PromptTokens != 0 || event.Usage.CompletionTokens != 0 {
 			if err := emit(StreamEvent{
@@ -366,6 +367,7 @@ func streamOpenAICompatible(
 				}
 			}
 			if choice.FinishReason != "" {
+				finished = true
 				if err := emit(StreamEvent{
 					Type:         StreamEventFinish,
 					FinishReason: NormalizeFinishReason(choice.FinishReason),
@@ -374,9 +376,10 @@ func streamOpenAICompatible(
 				}
 			}
 		}
-	}
-	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("read openai-compatible stream: %w", err)
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("openai-compatible stream: %w", err)
 	}
 	return nil
 }

@@ -33,7 +33,7 @@ func NormalizeFinishReason(reason string) FinishReason {
 		return FinishStop
 	case r == "tool_calls" || r == "tool_use" || r == "function_call":
 		return FinishToolCalls
-	case strings.Contains(r, "length") || strings.Contains(r, "max_token") || strings.Contains(r, "token_limit"):
+	case strings.Contains(r, "length") || strings.Contains(r, "max_token") || strings.Contains(r, "max_output") || strings.Contains(r, "token_limit") || strings.Contains(r, "context_window"):
 		return FinishMaxTokens
 	case r == "error":
 		return FinishError
@@ -140,11 +140,7 @@ func (c *Completion) Truncated() bool {
 	if c == nil {
 		return false
 	}
-	if c.FinishReason == string(FinishMaxTokens) {
-		return true
-	}
-	reason := strings.ToLower(strings.ReplaceAll(c.FinishReason, "-", "_"))
-	return strings.Contains(reason, "length") || strings.Contains(reason, "max_token") || strings.Contains(reason, "token_limit")
+	return NormalizeFinishReason(c.FinishReason) == FinishMaxTokens
 }
 
 // Completion represents a structured response from an LLM provider.

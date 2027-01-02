@@ -115,10 +115,7 @@ func (p *MistralProvider) Chat(ctx context.Context, prompt *models.Prompt) (*Com
 		}
 	}
 	request.CompletionArgs.Temperature = 0
-	request.CompletionArgs.MaxTokens = mistralMaxTokens
-	if prompt.OutputReserve > 0 {
-		request.CompletionArgs.MaxTokens = prompt.OutputReserve
-	}
+	request.CompletionArgs.MaxTokens = max(prompt.OutputReserve, mistralMaxTokens)
 	var response mistralConversationResponse
 	err := doJSON(ctx, p.client, http.MethodPost, apiURL(p.endpoint, "conversations"), p.apiKey, nil, request, &response)
 	if err != nil {

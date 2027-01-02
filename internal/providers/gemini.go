@@ -94,15 +94,12 @@ func completeGeminiChat(resp *genai.GenerateContentResponse, activeTools []strin
 			if marshalErr != nil {
 				return nil, &ProviderFailure{Code: FailureInvalidRequest, Message: "gemini returned malformed native tool arguments"}
 			}
-			metadata, _ := json.Marshal(struct {
-				ThoughtSignature []byte `json:"thought_signature,omitempty"`
-			}{ThoughtSignature: part.ThoughtSignature})
 			completion.ToolCalls = append(completion.ToolCalls, models.ToolCall{
 				ID:               id,
 				Name:             canonicalToolName(part.FunctionCall.Name, activeTools),
 				Arguments:        json.RawMessage(arguments),
 				Synthetic:        synthetic,
-				ProviderMetadata: metadata,
+				ProviderMetadata: geminiCallMetadata(part),
 			})
 		}
 	}
@@ -120,10 +117,22 @@ func completeGeminiChat(resp *genai.GenerateContentResponse, activeTools []strin
 	return completion, nil
 }
 
+// geminiCallMetadata keeps the signature that Gemini wants back with the call;
+// it refuses the next request without it.
+func geminiCallMetadata(part *genai.Part) json.RawMessage {
+	if len(part.ThoughtSignature) == 0 {
+		return nil
+	}
+	metadata, _ := json.Marshal(struct {
+		ThoughtSignature []byte `json:"thought_signature"`
+	}{part.ThoughtSignature})
+	return metadata
+}
+
 // Stream translates Gemini response parts into canonical events.
 func (p *GeminiProvider) Stream(ctx context.Context, prompt *models.Prompt, receive func(StreamEvent) error) error {
 	contents, config := geminiRequest(prompt, p.model)
-	toolIndex := 0
+	toolIndex, finished := 0, false
 	emit := func(event StreamEvent) error {
 		if receive == nil {
 			return nil
@@ -149,6 +158,7 @@ func (p *GeminiProvider) Stream(ctx context.Context, prompt *models.Prompt, rece
 				continue
 			}
 			if candidate.FinishReason != "" {
+				finished = true
 				if err := emit(StreamEvent{
 					Type:         StreamEventFinish,
 					FinishReason: NormalizeFinishReason(string(candidate.FinishReason)),
@@ -187,6 +197,8 @@ func (p *GeminiProvider) Stream(ctx context.Context, prompt *models.Prompt, rece
 							ID:             part.FunctionCall.ID,
 							Name:           part.FunctionCall.Name,
 							ArgumentsDelta: string(arguments),
+
+							ProviderMetadata: geminiCallMetadata(part),
 						},
 					}); err != nil {
 						return err
@@ -196,7 +208,9 @@ func (p *GeminiProvider) Stream(ctx context.Context, prompt *models.Prompt, rece
 			}
 		}
 	}
-
+	if !finished {
+		return errUnfinished()
+	}
 	return nil
 }
 
@@ -275,8 +289,10 @@ func geminiRequest(prompt *models.Prompt, model string) ([]*genai.Content, *gena
 func geminiThinkingConfig(model string) *genai.ThinkingConfig {
 	model = strings.ToLower(strings.TrimSpace(model))
 	switch {
-	case strings.HasPrefix(model, "gemini-3"):
+	case strings.HasPrefix(model, "gemini-3"), strings.HasPrefix(model, "gemini-4-carbon"):
 		return &genai.ThinkingConfig{ThinkingLevel: genai.ThinkingLevelMedium}
+	case strings.HasPrefix(model, "gemini-4"), strings.HasPrefix(model, "gemini-helium"): // Gemini 4 has to be told
+		return &genai.ThinkingConfig{ThinkingLevel: genai.ThinkingLevelHigh}
 	case strings.HasPrefix(model, "gemini-2.5"):
 		budget := int32(1024)
 		return &genai.ThinkingConfig{ThinkingBudget: &budget}

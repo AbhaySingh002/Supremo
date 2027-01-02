@@ -36,6 +36,7 @@ type stepStatus int
 
 const (
 	stepContinue stepStatus = iota
+	stepCut                 // the answer hit the length limit; go on with it once
 	stepComplete
 	stepBlocked
 	stepFatal
@@ -207,14 +208,19 @@ func (a *Agent) runTurn(ctx context.Context, req *TurnRequest) (out TurnResult) 
 		}
 	}
 
+	cfg, before := req.Config, ""
 	for {
 		if err := turnCtx.Err(); err != nil {
 			out.Err = err
 			return a.finishTurn(turnCtx, session, turn, "aborted", out)
 		}
-		status, _, text, err := a.runStep(turnCtx, session, req.Config)
-		out.Text = text
+		status, _, text, err := a.runStep(turnCtx, session, cfg)
+		cfg.continuing = status == stepCut
+		out.Text, before = before+text, ""
 		switch status {
+		case stepCut:
+			before = out.Text
+			continue
 		case stepContinue:
 			continue
 		case stepBlocked:
@@ -252,7 +258,7 @@ func (a *Agent) runStep(ctx context.Context, session *Session, cfg turnConfig) (
 	}
 	defer func() {
 		reason := "completed"
-		if status == stepContinue {
+		if status == stepContinue || status == stepCut {
 			reason = "continued"
 		} else if status == stepBlocked {
 			reason = "blocked"
@@ -298,6 +304,10 @@ func (a *Agent) runStep(ctx context.Context, session *Session, cfg turnConfig) (
 	if parsed.TurnProgress == nil && completion.Text != "" {
 		parsed.TurnProgress = parser.ExtractAssistantTurnProgress(completion.Text)
 	}
+	cut := completion.Truncated() && len(parsed.ToolCalls) == 0
+	if cut && cfg.continuing {
+		completion.Text += "\n\n[This answer reached the model's length limit twice and stops here. Ask for the rest to go on.]"
+	}
 	assistant := models.Message{Role: models.RoleAssistant, Content: completion.Text, ToolCalls: append([]models.ToolCall(nil), parsed.ToolCalls...), TurnProgress: parsed.TurnProgress}
 	if err := a.appendAssistantMessage(ctx, session, cfg, assistant, completion.SourceEventSeqs); err != nil {
 		return stepFatal, parsed, "", err
@@ -305,6 +315,9 @@ func (a *Agent) runStep(ctx context.Context, session *Session, cfg turnConfig) (
 	if len(parsed.ToolCalls) > 0 {
 		status, err := a.finishTools(stepCtx, session, cfg, prompt, parsed)
 		return status, parsed, strings.TrimSpace(completion.Text), err
+	}
+	if cut && !cfg.continuing {
+		return stepCut, parsed, completion.Text, nil
 	}
 
 	if parsed.TurnProgress != nil {
@@ -348,6 +361,9 @@ func (a *Agent) completeStep(ctx context.Context, session *Session, request Cont
 			return nil, nil, nil, fmt.Errorf("failed to build context: %w", prepareErr)
 		}
 		prompt = prepared.Prompt
+		if cfg.continuing {
+			prompt.Reminder += "\n\nYour last message was cut off by the length limit. Continue exactly where it stops, without repeating anything or commenting on it. If you were about to write a large file, write it in smaller parts."
+		}
 		if err = freezeProviderRequest(prompt); err != nil {
 			return nil, nil, nil, err
 		}

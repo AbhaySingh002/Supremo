@@ -1,11 +1,9 @@
 package providers
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -134,9 +132,16 @@ func (p *AnthropicProvider) buildRequest(prompt *models.Prompt, stream bool) ant
 	markLastMessageCacheable(messages)
 	messages = appendAnthropicReminder(messages, prompt.Reminder)
 	maxTokens := 8192
-	if prompt.OutputReserve > 0 {
-		maxTokens = max(prompt.OutputReserve, 8192)
+	if strings.HasPrefix(p.model, "claude-") {
+		// Every Claude model on offer writes at least 64,000 tokens, and
+		// thinking counts too. An answer without streaming has to fit the
+		// wait for a response.
+		maxTokens = 16_000
+		if stream {
+			maxTokens = 64_000
+		}
 	}
+	maxTokens = max(prompt.OutputReserve, maxTokens)
 	req := anthropicRequest{Model: p.model, MaxTokens: maxTokens, Messages: messages, Stream: stream}
 	if prompt.System != "" {
 		req.System = []map[string]any{{"type": "text", "text": prompt.System, "cache_control": ephemeralCache}}
@@ -261,19 +266,10 @@ func (p *AnthropicProvider) Stream(ctx context.Context, prompt *models.Prompt, r
 		return receive(event)
 	}
 
-	scanner := bufio.NewScanner(io.LimitReader(body, maxResponseBytes))
-	scanner.Buffer(make([]byte, 4096), maxResponseBytes)
 	var startUsage Usage
 	var outputTokens int
-	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if data == "" || data == "[DONE]" {
-			continue
-		}
+	finished := false
+	err = eachEvent(body, &finished, func(data string) error {
 		var event struct {
 			Type    string `json:"type"`
 			Index   int    `json:"index"`
@@ -304,7 +300,12 @@ func (p *AnthropicProvider) Stream(ctx context.Context, prompt *models.Prompt, r
 			return fmt.Errorf("decode anthropic stream event: %w", err)
 		}
 		if event.Error != nil {
-			return fmt.Errorf("anthropic stream error (%s): %s", event.Error.Type, event.Error.Message)
+			code := map[string]int{"overloaded_error": 529, "api_error": http.StatusInternalServerError, "timeout_error": http.StatusGatewayTimeout,
+				"rate_limit_error": http.StatusTooManyRequests}[event.Error.Type]
+			if code == 0 {
+				code = http.StatusBadRequest
+			}
+			return (&httpStatusError{code: code, status: event.Error.Type, body: event.Error.Message}).AsProviderFailure()
 		}
 		switch event.Type {
 		case "message_start":
@@ -383,6 +384,7 @@ func (p *AnthropicProvider) Stream(ctx context.Context, prompt *models.Prompt, r
 				}
 			}
 			if event.Delta.StopReason != "" {
+				finished = true
 				if err := emit(StreamEvent{
 					Type:         StreamEventFinish,
 					FinishReason: NormalizeFinishReason(event.Delta.StopReason),
@@ -391,9 +393,10 @@ func (p *AnthropicProvider) Stream(ctx context.Context, prompt *models.Prompt, r
 				}
 			}
 		}
-	}
-	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("read anthropic stream: %w", err)
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("anthropic stream: %w", err)
 	}
 	return nil
 }

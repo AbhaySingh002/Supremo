@@ -755,3 +755,24 @@ func TestDriverRecoversPanicInDispatchedTool(t *testing.T) {
 		t.Fatalf("text=%q err=%v", text, err)
 	}
 }
+
+func TestACutAnswerGoesOnOnceAndThenSaysSo(t *testing.T) {
+	part := func(text string, reason providers.FinishReason) []providers.StreamEvent {
+		return []providers.StreamEvent{{Type: providers.StreamEventTextDelta, TextDelta: text}, {Type: providers.StreamEventFinish, FinishReason: reason}}
+	}
+	for _, tc := range []struct {
+		name   string
+		events [][]providers.StreamEvent
+		want   string
+	}{
+		{"finished", [][]providers.StreamEvent{part("one ", providers.FinishMaxTokens), part("two", providers.FinishStop)}, "one two"},
+		{"cut again", [][]providers.StreamEvent{part("one ", providers.FinishMaxTokens), part("two", providers.FinishMaxTokens)}, "one two\n\n[This answer reached"},
+	} {
+		provider := &streamedProvider{events: tc.events}
+		worker, session := driverAgent(t, provider, &probeTool{}, &driverLifecycle{})
+		text, err := worker.Run(context.Background(), session, "write a lot")
+		if err != nil || !strings.HasPrefix(text, tc.want) || provider.calls != 2 {
+			t.Errorf("%s: %q after %d requests, %v", tc.name, text, provider.calls, err)
+		}
+	}
+}

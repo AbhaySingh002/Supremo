@@ -1,8 +1,11 @@
 package providers
 
 import (
+	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/AbhaySingh002/supremo/internal/parser/models"
@@ -26,6 +29,56 @@ type ToolCallDelta struct {
 	ID             string `json:"id,omitempty"`
 	Name           string `json:"name,omitempty"`
 	ArgumentsDelta string `json:"arguments_delta,omitempty"`
+	// ProviderMetadata goes back to the provider with the call; see
+	// models.ToolCall.
+	ProviderMetadata json.RawMessage `json:"provider_metadata,omitempty"`
+}
+
+// maxStreamBytes bounds a whole stream. Each token arrives in a few hundred
+// bytes of JSON, so a long answer is far larger than its text.
+const maxStreamBytes = 256 << 20
+
+// errUnfinished is for a stream that ended without saying that the answer is
+// complete. What arrived must not pass for an answer, so the request is retried.
+func errUnfinished() error {
+	return &ProviderFailure{Code: FailureTransport, Message: "the connection closed before the answer was complete"}
+}
+
+// eachEvent hands every data line of a server-sent event stream to handle,
+// which sets finished when the provider says that the answer is complete.
+func eachEvent(body io.Reader, finished *bool, handle func(data string) error) error {
+	scanner := bufio.NewScanner(io.LimitReader(body, maxStreamBytes))
+	scanner.Buffer(make([]byte, 4096), maxResponseBytes)
+	for scanner.Scan() {
+		data, ok := strings.CutPrefix(scanner.Text(), "data:")
+		data = strings.TrimSpace(data)
+		if !ok || data == "" {
+			continue
+		}
+		if data == "[DONE]" {
+			*finished = true // some hosts send no finish reason
+			continue
+		}
+		if err := handle(data); err != nil {
+			return err
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return readError(err)
+	}
+	if !*finished {
+		return errUnfinished()
+	}
+	return nil
+}
+
+// readError classifies an error in the middle of a stream.
+func readError(err error) error {
+	var failure *ProviderFailure
+	if errors.As(err, &failure) || errors.Is(err, bufio.ErrTooLong) {
+		return err
+	}
+	return &ProviderFailure{Code: FailureTransport, Message: err.Error(), Err: err}
 }
 
 // StreamEvent represents a single normalized event emitted by any provider stream adapter.
@@ -44,6 +97,7 @@ type rawToolCallAccumulator struct {
 	id        string
 	name      string
 	arguments strings.Builder
+	metadata  json.RawMessage
 }
 
 // AssistantAssembler is the canonical assembler that accumulates normalized stream events
@@ -111,6 +165,9 @@ func (a *AssistantAssembler) Feed(event StreamEvent) error {
 			}
 			if event.ToolCall.Name != "" {
 				tc.name = event.ToolCall.Name
+			}
+			if len(event.ToolCall.ProviderMetadata) > 0 {
+				tc.metadata = event.ToolCall.ProviderMetadata
 			}
 			if event.ToolCall.ArgumentsDelta != "" {
 				tc.arguments.WriteString(event.ToolCall.ArgumentsDelta)
@@ -188,10 +245,11 @@ func (a *AssistantAssembler) Assemble() (*Completion, error) {
 		name := canonicalToolName(raw.name, a.activeTools)
 
 		completion.ToolCalls = append(completion.ToolCalls, models.ToolCall{
-			ID:        id,
-			Name:      name,
-			Arguments: json.RawMessage(argsBytes),
-			Synthetic: synthetic,
+			ID:               id,
+			Name:             name,
+			Arguments:        json.RawMessage(argsBytes),
+			Synthetic:        synthetic,
+			ProviderMetadata: raw.metadata,
 		})
 	}
 
@@ -232,7 +290,7 @@ func EmitCompletion(completion *Completion, receive func(StreamEvent) error) err
 	}
 	for index, call := range completion.ToolCalls {
 		if err := emit(StreamEvent{Type: StreamEventToolCallDelta, ToolCall: &ToolCallDelta{
-			Index: index, ID: call.ID, Name: call.Name, ArgumentsDelta: string(call.Arguments),
+			Index: index, ID: call.ID, Name: call.Name, ArgumentsDelta: string(call.Arguments), ProviderMetadata: call.ProviderMetadata,
 		}}); err != nil {
 			return err
 		}

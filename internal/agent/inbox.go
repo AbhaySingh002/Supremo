@@ -27,6 +27,7 @@ type turnConfig struct {
 	makeRequest func() ContextRequest
 	stream      bool
 	taskID      string
+	continuing  bool // the step before hit the length limit in the middle of its answer
 }
 
 // Inbox holds pending next-turn and next-step work.

@@ -140,7 +140,10 @@ func RegisterBuiltins(r *Registry) error {
 			return NewGeminiProvider(ctx, apiKey, model, endpoint)
 		}},
 		{Type: "openai", DisplayName: "OpenAI", Description: "OpenAI Responses", Factory: func(ctx context.Context, apiKey, model, endpoint string) (Provider, error) {
-			return NewOpenAIProvider(ctx, apiKey, model, endpoint)
+			if endpoint = strings.TrimRight(endpoint, "/"); endpoint != "" && endpoint != openAIEndpoint {
+				return NewOpenAIProvider(ctx, apiKey, model, endpoint) // another host behind the OpenAI name
+			}
+			return NewOpenAIResponsesProvider(ctx, apiKey, model, endpoint)
 		}},
 		{Type: "anthropic", DisplayName: "Anthropic", Description: "Claude Messages", DefaultEndpoint: anthropicEndpoint, Factory: func(ctx context.Context, apiKey, model, endpoint string) (Provider, error) {
 			return NewAnthropicProvider(ctx, apiKey, model, endpoint)
