@@ -18,10 +18,12 @@ import (
 
 	"github.com/AbhaySingh002/supremo/internal/agent"
 	"github.com/AbhaySingh002/supremo/internal/app"
+	"github.com/AbhaySingh002/supremo/internal/browser"
 	"github.com/AbhaySingh002/supremo/internal/logging"
 	"github.com/AbhaySingh002/supremo/internal/providers"
 	"github.com/AbhaySingh002/supremo/internal/security"
 	"github.com/AbhaySingh002/supremo/internal/selfupdate"
+	"github.com/AbhaySingh002/supremo/internal/state"
 	httptransport "github.com/AbhaySingh002/supremo/internal/transport/http"
 	"github.com/AbhaySingh002/supremo/internal/ui"
 )
@@ -391,10 +393,10 @@ func runUpdate(checkOnly bool) error {
 		GOOS:       runtime.GOOS,
 		GOARCH:     runtime.GOARCH,
 		Verify:     selfupdate.VerifyVersion,
-	}, checkOnly, newStepPrinter(os.Stdout, isTerminal(os.Stdout)))
+	}, browser.New(state.DataDir()), checkOnly, newStepPrinter(os.Stdout, isTerminal(os.Stdout)))
 }
 
-func update(ctx context.Context, updater selfupdate.Updater, checkOnly bool, steps stepPrinter) error {
+func update(ctx context.Context, updater selfupdate.Updater, manager *browser.Manager, checkOnly bool, steps stepPrinter) error {
 	steps.title("Update")
 	steps.info("Installed", updater.Current)
 	steps.progress("Looking for a newer version", 0, 0)
@@ -422,15 +424,32 @@ func update(ctx context.Context, updater selfupdate.Updater, checkOnly bool, ste
 		}
 		return err
 	}
+	var newer []string
+	if result.Available() {
+		newer = append(newer, "Supremo "+result.Latest)
+	}
+	obscura, err := updateBrowser(ctx, manager, checkOnly, steps)
+	if err != nil {
+		steps.clear()
+		if ctx.Err() != nil {
+			err = errors.New("stopped")
+		}
+		return fmt.Errorf("Obscura was left as it was: %w", err)
+	}
+	if obscura != "" {
+		newer = append(newer, "Obscura "+obscura)
+	}
 	steps.print("")
-	switch {
-	case result.Updated:
-		steps.done(steps.styles.Title.Render("Supremo is now " + result.Latest))
-		steps.print(steps.styles.Dim.Render("  What's new: " + updater.Repository + "/releases/tag/" + result.Latest))
-	case result.Available():
-		steps.print(steps.styles.Title.Render(result.Latest+" is available.") + " Get it with: supremo update")
+	switch names := strings.Join(newer, " and "); {
+	case names == "":
+		steps.done(steps.styles.Title.Render("You have the newest Supremo."))
+	case checkOnly:
+		steps.print(steps.styles.Title.Render("Available: "+names+".") + " Get it with: supremo update")
 	default:
-		steps.done(steps.styles.Title.Render("You have the newest version."))
+		steps.done(steps.styles.Title.Render("Updated to " + names + "."))
+	}
+	if result.Updated {
+		steps.print(steps.styles.Dim.Render("  What's new: " + updater.Repository + "/releases/tag/" + result.Latest))
 	}
 	steps.print("")
 	return nil

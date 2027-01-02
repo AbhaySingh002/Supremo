@@ -66,17 +66,7 @@ func manageBrowser(ctx context.Context, manager *browser.Manager, action string,
 	if err := manager.Supported(); err != nil {
 		return err
 	}
-	done, stopped := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(stopped)
-		if live {
-			showBrowserProgress(manager, out, done)
-			fmt.Fprint(out, "\r\033[K") // also clears an indent
-		}
-	}()
-	status, err := manager.Setup(ctx)
-	close(done)
-	<-stopped
+	status, err := setupBrowser(ctx, manager, out, live)
 	if err != nil {
 		return err
 	}
@@ -89,6 +79,57 @@ func manageBrowser(ctx context.Context, manager *browser.Manager, action string,
 		fmt.Fprintf(out, "Obscura %s is ready. Ask Supremo to open a web page.\n", status.Version)
 	}
 	return nil
+}
+
+// setupBrowser downloads the newest Obscura, with a progress bar when live.
+func setupBrowser(ctx context.Context, manager *browser.Manager, out io.Writer, live bool) (browser.Status, error) {
+	done, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		if live {
+			showBrowserProgress(manager, out, done)
+			fmt.Fprint(out, "\r\033[K") // also clears an indent
+		}
+	}()
+	status, err := manager.Setup(ctx)
+	close(done)
+	<-stopped
+	return status, err
+}
+
+// updateBrowser is the part of `supremo update` about Obscura. It returns the
+// newer version it found, which is installed unless checkOnly is set. A copy
+// the user installed is only reported, and one that is not in use is left
+// alone, because setting it up would also turn it on.
+func updateBrowser(ctx context.Context, manager *browser.Manager, checkOnly bool, steps stepPrinter) (string, error) {
+	status := manager.Status()
+	if !status.Ready() {
+		return "", nil
+	}
+	steps.progress("Looking for a newer Obscura", 0, 0)
+	lookup, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	release, err := manager.Latest(lookup)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case !status.Upgradable(release.Version):
+		steps.info("Obscura  ", status.Version+", the newest")
+		return "", nil
+	case !status.Managed:
+		steps.info("Obscura  ", status.Version+", installed by you. For "+release.Version+": supremo browser upgrade")
+		return "", nil
+	}
+	steps.info("Obscura  ", status.Version+", newest "+release.Version)
+	if checkOnly {
+		return release.Version, nil
+	}
+	if status, err = setupBrowser(ctx, manager, steps.out, steps.live); err != nil {
+		return "", err
+	}
+	steps.done("Obscura downloaded, checked and installed")
+	return status.Version, nil
 }
 
 func showBrowserProgress(manager *browser.Manager, out io.Writer, done <-chan struct{}) {

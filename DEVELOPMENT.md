@@ -91,7 +91,7 @@ goreleaser check
 goreleaser release --snapshot --clean   # writes the archives to dist/
 ```
 
-Installers and `supremo update` use the newest published GitHub release, then download the matching release asset and `checksums.txt`. The release workflow publishes Linux and macOS archives for amd64 and arm64, plus Windows ZIPs for amd64 and arm64.
+Installers and `supremo update` use the newest published GitHub release, then download the matching release asset and `checksums.txt`. `supremo update` then does the same for the Obscura copy that Supremo downloaded, if it is in use. The release workflow publishes Linux and macOS archives for amd64 and arm64, plus Windows ZIPs for amd64 and arm64.
 
 After the first tagged release, smoke test installers:
 

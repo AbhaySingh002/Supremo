@@ -38,6 +38,8 @@ supremo update            # install the latest release
 supremo update --check    # only check
 ```
 
+If you added the Obscura browser, both commands cover it too. A copy of Obscura that you installed yourself is only reported.
+
 Releases before v2.1.9 do not have `supremo update`; run the install command above once.
 
 #### Web browser (optional)
