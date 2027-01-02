@@ -2,6 +2,7 @@ package plan
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
@@ -84,12 +85,7 @@ func (m *PlanQuestionModel) SetOption(idx int) {
 	if len(m.request.Questions) == 0 {
 		return
 	}
-	options := m.request.Questions[m.question].Options
-	if len(options) == 0 {
-		m.option = 0
-		return
-	}
-	m.option = min(max(0, idx), len(options)-1)
+	m.option = min(max(0, idx), len(m.request.Questions[m.question].Options)) // the last one is the user's own
 	m.refreshBody()
 	m.ensureOptionVisible()
 }
@@ -112,6 +108,22 @@ func (m *PlanQuestionModel) IsComplete() bool {
 
 // CustomAnswer returns whether custom answer input is active.
 func (m *PlanQuestionModel) CustomAnswer() bool { return m.customAnswer }
+
+// ownAnswer is the choice after the given ones: the user writes the answer.
+const ownAnswer = "Write your own answer"
+
+// choose answers with an option, or opens the field for the user's own words.
+func (m *PlanQuestionModel) choose(index int) tea.Cmd {
+	question := m.request.Questions[m.question]
+	m.SetOption(index)
+	if m.option == len(question.Options) {
+		m.customAnswer = true
+		m.input.Reset()
+		return m.input.Focus()
+	}
+	m.answers[question.ID] = question.Options[m.option].Label
+	return m.advanceQuestion()
+}
 
 func (m *PlanQuestionModel) advanceQuestion() tea.Cmd {
 	if m.IsComplete() {
@@ -167,10 +179,8 @@ func (m *PlanQuestionModel) Update(msg tea.Msg) (*PlanQuestionModel, tea.Cmd) {
 
 	if len(keyStr) == 1 && keyStr[0] >= '1' && keyStr[0] <= '9' {
 		idx := int(keyStr[0] - '1')
-		if idx < len(question.Options) {
-			m.SetOption(idx)
-			m.answers[question.ID] = question.Options[idx].Label
-			return m, m.advanceQuestion()
+		if idx <= len(question.Options) {
+			return m, m.choose(idx)
 		}
 	}
 
@@ -191,38 +201,30 @@ func (m *PlanQuestionModel) Update(msg tea.Msg) (*PlanQuestionModel, tea.Cmd) {
 		m.SetOption(0)
 		return m, nil
 	case "end":
-		m.SetOption(len(question.Options) - 1)
+		m.SetOption(len(question.Options))
 		return m, nil
 	case "r":
 		for i, option := range question.Options {
 			if strings.Contains(strings.ToLower(option.Description), "recommended") {
-				m.SetOption(i)
-				m.answers[question.ID] = option.Label
-				return m, m.advanceQuestion()
+				return m, m.choose(i)
 			}
 		}
 	case "y":
 		for i, option := range question.Options {
 			label := strings.ToLower(option.Label)
 			if strings.HasPrefix(label, "yes") || strings.HasPrefix(label, "keep") || strings.HasPrefix(label, "use") {
-				m.SetOption(i)
-				m.answers[question.ID] = option.Label
-				return m, m.advanceQuestion()
+				return m, m.choose(i)
 			}
 		}
 	case "n":
 		for i, option := range question.Options {
 			label := strings.ToLower(option.Label)
-			if strings.HasPrefix(label, "no") || strings.HasPrefix(label, "skip") || strings.HasPrefix(label, "switch") {
-				m.SetOption(i)
-				m.answers[question.ID] = option.Label
-				return m, m.advanceQuestion()
+			if strings.HasPrefix(label, "no") || strings.HasPrefix(label, "skip") || strings.HasPrefix(label, "switch") || strings.HasPrefix(label, "stop") {
+				return m, m.choose(i)
 			}
 		}
 	case "c":
-		m.customAnswer = true
-		m.input.Reset()
-		return m, m.input.Focus()
+		return m, m.choose(len(question.Options))
 	case "space":
 		if m.option >= 0 && m.option < len(question.Options) {
 			m.answers[question.ID] = question.Options[m.option].Label
@@ -230,10 +232,7 @@ func (m *PlanQuestionModel) Update(msg tea.Msg) (*PlanQuestionModel, tea.Cmd) {
 		}
 		return m, nil
 	case "enter":
-		if m.option >= 0 && m.option < len(question.Options) {
-			m.answers[question.ID] = question.Options[m.option].Label
-		}
-		return m, m.advanceQuestion()
+		return m, m.choose(m.option)
 	case "esc":
 		return m, func() tea.Msg { return PlanDecisionCancelledMsg{} }
 	}
@@ -248,10 +247,11 @@ func (m *PlanQuestionModel) Click(line string) (tea.Cmd, bool) {
 	question := m.request.Questions[m.question]
 	for i, option := range question.Options {
 		if strings.Contains(line, fmt.Sprintf("%d. %s", i+1, option.Label)) {
-			m.SetOption(i)
-			m.answers[question.ID] = option.Label
-			return m.advanceQuestion(), true
+			return m.choose(i), true
 		}
+	}
+	if strings.Contains(line, fmt.Sprintf("%d. %s", len(question.Options)+1, ownAnswer)) {
+		return m.choose(len(question.Options)), true
 	}
 	return nil, false
 }
@@ -300,9 +300,9 @@ func (m *PlanQuestionModel) resize(width, height int) {
 func (m *PlanQuestionModel) footerView() string {
 	if m.customAnswer {
 		m.input.SetWidth(max(12, m.width))
-		return m.styles.Muted.Width(m.width).Render("Custom answer: · Enter submit · Esc cancel") + "\n" + m.input.View()
+		return m.styles.Muted.Width(m.width).Render("Your own answer · enter send · esc back") + "\n" + m.input.View()
 	}
-	return m.styles.Muted.Width(m.width).Render("c custom · ↑↓ select · PgUp/PgDn scroll · Enter confirm · Esc cancel")
+	return m.styles.Muted.Width(m.width).Render("↑↓ select · enter confirm · esc stop")
 }
 
 func (m *PlanQuestionModel) refreshBody() {
@@ -325,7 +325,7 @@ func (m *PlanQuestionModel) refreshBody() {
 		appendBlock(m.styles.Muted.Width(m.width).Render(question.Detail))
 	}
 	m.optionLines = make([]lineRange, 0, len(question.Options))
-	for index, option := range question.Options {
+	for index, option := range append(slices.Clone(question.Options), api.QuestionOption{Label: ownAnswer}) {
 		indicator := "  "
 		if index == m.option {
 			indicator = m.styles.Glyph("❯ ", "> ")

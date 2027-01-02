@@ -48,7 +48,10 @@ Runtime flags are `--provider`, `--model`, `--endpoint`, and `--api-key`. They a
 | `/rename-session name` | Rename the current session (supports quoted names like `"My Project"`) |
 | `/copy` | Copy the last assistant response |
 | `/export [file]` | Export the current session as Markdown; an existing file is never overwritten |
-| `/diff` | Open the workspace diff viewer |
+| `/diff` | Open the workspace diff viewer: every changed file with its code in colour |
+| `/changes` | Show or hide the files Supremo changed in this chat beside the chat, newest first |
+| `/find [text]` | Find a word in the chat |
+| `/quiet` | Turn the quiet view on or off: questions, answers, and one line for the work between them |
 | `/browser` | Show how Supremo uses the web and what can be changed |
 | `/browser on\|off` | Turn all web access on or off; `on` brings back the reader chosen before |
 | `/browser download\|upgrade\|remove` | Add, upgrade, or delete the Obscura browser |
@@ -61,7 +64,7 @@ Runtime flags are `--provider`, `--model`, `--endpoint`, and `--api-key`. They a
 | `/plan` | Toggle Plan Mode |
 | `/plan objective` | Start a planning turn for an objective |
 | `/plan status\|show\|execute\|resume\|cancel` | Inspect or control the active plan |
-| `/tasks` | Show the checklist, subagents, queued messages, and Plan Mode |
+| `/tasks` | Show the checklist, subagents, messages waiting to be read, and Plan Mode |
 | `/ux [status]` | Show checklist and retry preferences |
 | `/ux checklist on\|off` | Toggle checklist projection |
 | `/ux retry on\|off` | Toggle provider retry preference |
@@ -116,6 +119,7 @@ Credentials entered through `/auth` are masked and excluded from transcript hist
 | Composer | `Ctrl+P` | Open or close the list of every command |
 | Composer | `Ctrl+T` | Toggle plan mode |
 | Composer | `Ctrl+O` | Show or hide full tool output and reasoning |
+| Composer | `Ctrl+F` | Find in the chat; `Enter` or `Up` goes to an older match, `Down` to a newer one |
 | Composer | `Ctrl+L` | Redraw the screen |
 | Composer | `F1` | Open help |
 | Chat | Wheel, `Page Up`, `Page Down` | Scroll |
@@ -143,5 +147,10 @@ On startup in an unindexed or new directory, Supremo prompts with a Claude Code-
 - `/browser off` removes the web tools from the model. A shell command that uses the network still asks for approval like any other.
 - Opening a page that you named or that a search found needs no approval. Supremo asks before it opens any other address, once per site if you allow the site for the session, because an address could carry data away. Clicking, typing, and going back ask like any other risky action, naming the element and the site, and are refused if the page does not match. Each chat has its own browser process, which receives none of your API keys and closes after ten idle minutes. Local and private addresses stay blocked.
 - In the `/btw` panel, `Enter` asks, `↑` `↓` `PgUp` `PgDn` and the mouse wheel scroll, `Tab` or a click moves between the panel and the chat, and `Esc` closes it.
-- During a run you can use `/btw`, `/tasks`, `/diff`, `/copy`, `/export`, `/context`, `/usage`, `/tools`, `/activity`, `/doctor`, `/browser`, `/help`, and the approval modes. Other commands wait until the run ends or is stopped.
-- Use `/trust` to view trust status or open the dialog, and `/trust allow` to grant trust permanently. Trust decisions are persisted atomically in `~/.supremo/trust.json`.
+- The changes panel needs a window at least 110 columns wide, and opens by itself at the first edit from 150 columns on. Close it and it stays closed for that chat. It shows the edits of Supremo's file tools in this chat; what shell commands or subagents changed is in `/diff`. `Tab` or a click gives it the keyboard.
+- `/find` searches what the chat shows. `Ctrl+O` first brings folded steps and full output into view.
+- A message you write during a run is read at the run's next step: after the current answer or command. Until then it waits above the prompt, and `↑` takes it back. What a run has not read when it ends starts the next one.
+- Supremo asks whether to go on after every 50 steps or 5 US dollars (for providers that report the cost), and when 8 steps in a row failed completely. `superman` mode is only asked when nothing works. Runs with nobody to ask, such as `--prompt`, stop with an error in that case.
+- Of very long command output Supremo keeps the first and the last 512 KiB.
+- During a run you can use `/btw`, `/tasks`, `/diff`, `/changes`, `/find`, `/quiet`, `/copy`, `/export`, `/context`, `/usage`, `/tools`, `/activity`, `/doctor`, `/browser`, `/help`, and the approval modes. Other commands wait until the run ends or is stopped.
+- Use `/trust` to view trust status or open the dialog, and `/trust allow` to grant trust permanently. Trust decisions are persisted atomically in `~/.supremo/trusted_workspaces.json`.

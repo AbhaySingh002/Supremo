@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -68,6 +69,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // leaves it.
 func (m *Model) refresh() {
 	m.refreshBrain(false)
+	m.refreshChanges()
 	if m.modal() {
 		return
 	}
@@ -102,7 +104,13 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 			m.resetFeed()
 		}
 		m.width, m.height = msg.Width, msg.Height
+		if m.surface == surfaceChanges && !m.sideBeside() {
+			return m, m.closeSurface() // the panel has no room any more
+		}
 		m.layout()
+		if m.surface == surfaceDiff && m.diffText != "" {
+			return m, m.renderDiffCmd()
+		}
 		return m, nil
 	case tea.BackgroundColorMsg:
 		if applyTheme(msg) {
@@ -146,6 +154,15 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 	case plan.PlanDecisionCompletedMsg:
 		answers, _ := json.Marshal(answersFromMap(msg.Answers))
 		interactionID := m.pendingInteraction
+		if m.planQuestion != nil {
+			for _, question := range m.planQuestion.Request().Questions {
+				own := msg.Answers[question.ID]
+				// What the user tells a stuck run is a message like any other.
+				if question.ID == "continue" && own != "" && !slices.ContainsFunc(question.Options, func(o api.QuestionOption) bool { return o.Label == own }) {
+					m.queue = append(m.queue, queuedMessage{text: own, prompt: own, sent: true})
+				}
+			}
+		}
 		cmds := []tea.Cmd{m.closeSurface(), respondInteractionCmd(m.ctx, m.client, api.RespondInteractionRequest{SessionID: m.session.ID, InteractionID: interactionID, Answers: answers})}
 		return m, tea.Batch(cmds...)
 	case plan.PlanDecisionCancelledMsg:
@@ -155,6 +172,8 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		m, cmd := m.interrupt(false)
 		return m, tea.Batch(focus, cmd)
+	case steerResultMsg:
+		return m.updateSteer(msg)
 	case selectors.SelectedMsg, selectors.EditMsg, selectors.DeleteMsg, selectors.DismissedMsg:
 		return m.updateSelection(msg)
 	case modelCatalogMsg, credentialSubmittedMsg, credentialCancelledMsg, providerConfiguredMsg, providerDeletedMsg:
@@ -180,6 +199,8 @@ func (m Model) updateFocused(msg tea.Msg) (Model, tea.Cmd) {
 		cmd = m.credential.Update(msg)
 	case m.surface == surfaceSideQuestion:
 		m.side.input, cmd = m.side.input.Update(msg)
+	case m.surface == surfaceFind:
+		m.find.input, cmd = m.find.input.Update(msg)
 	case m.surface == surfaceKrypton:
 		m.overlayInput, cmd = m.overlayInput.Update(msg)
 	case m.surface == surfaceNone:
@@ -191,6 +212,9 @@ func (m Model) updateFocused(msg tea.Msg) (Model, tea.Cmd) {
 func (m Model) updatePaste(msg tea.PasteMsg) (Model, tea.Cmd) {
 	if m.surface == surfaceNone {
 		return m, m.insertPastedText(msg.Content)
+	}
+	if m.surface == surfaceFind {
+		return m.typeInFind(msg)
 	}
 	return m.updateFocused(msg)
 }
@@ -292,6 +316,10 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m, cmd
 	case surfaceSideQuestion:
 		return m.updateSideKey(msg)
+	case surfaceFind:
+		return m.updateFindKey(msg)
+	case surfaceChanges:
+		return m.updateChangesKey(msg)
 	case surfaceKrypton:
 		return m.updateOverlayKey(msg)
 	case surfaceBrowser:
@@ -365,6 +393,8 @@ func (m Model) updateComposerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.Composer.History):
 		m.searchHistory()
 		return m, nil
+	case key.Matches(msg, m.keys.Composer.Find):
+		return m, m.openFind("")
 	case key.Matches(msg, m.input.KeyMap.Paste):
 		return m, terminal.ReadClipboardCmd()
 	case key.Matches(msg, m.keys.Composer.PgUp):
@@ -414,10 +444,7 @@ func (m Model) updateComposerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}
 		return m, nil
 	case keyIs(msg, "up") && empty && len(m.queue) > 0:
-		last := len(m.queue) - 1
-		text := m.queue[last]
-		m.queue = m.queue[:last]
-		return m, m.setPrompt(text)
+		return m, m.takeBack()
 	case isNewlineKey(msg, m.keys):
 		m.input.InsertString("\n")
 		m.resizeComposer()
@@ -429,7 +456,7 @@ func (m Model) updateComposerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m.submitInput()
 	case keyIs(msg, "tab"):
 		if m.sideBeside() {
-			return m, m.openSide("")
+			return m, m.focusPanel()
 		}
 		return m, nil
 	}
@@ -557,7 +584,7 @@ func (m Model) submitInput() (Model, tea.Cmd) {
 	return m, m.startCommand(input)
 }
 
-// submitWhileRunning queues messages behind the active run and allows the
+// submitWhileRunning gives messages to the active run and allows the
 // commands that make sense during one.
 func (m Model) submitWhileRunning(input string) (Model, tea.Cmd) {
 	respond := func(request api.RespondInteractionRequest) tea.Cmd {
@@ -565,9 +592,8 @@ func (m Model) submitWhileRunning(input string) (Model, tea.Cmd) {
 		return respondInteractionCmd(m.ctx, m.client, request)
 	}
 	if !strings.HasPrefix(input, "/") && !strings.HasPrefix(input, "!") {
-		m.queue = append(m.queue, input)
 		m.resetComposer()
-		return m, nil
+		return m, m.addMessage(input)
 	}
 	switch strings.Fields(input)[0] {
 	case "/cancel":
@@ -579,7 +605,7 @@ func (m Model) submitWhileRunning(input string) (Model, tea.Cmd) {
 	case "/deny":
 		m.resetComposer()
 		return m, respond(api.RespondInteractionRequest{Decision: "deny", Reason: strings.TrimSpace(strings.TrimPrefix(input, "/deny"))})
-	case "/btw", "/help", "/diff", "/copy", "/tasks", "/browser":
+	case "/btw", "/help", "/diff", "/changes", "/find", "/quiet", "/copy", "/tasks", "/browser":
 		if handled, cmd := m.localCommand(input); handled {
 			return m, cmd
 		}
@@ -661,6 +687,17 @@ func (m *Model) localCommand(input string) (bool, tea.Cmd) {
 		changed, cmd := m.runBrowser(browserCommands[fields[1]])
 		*m = changed
 		return true, cmd
+	case input == "/changes":
+		m.resetComposer()
+		return true, m.toggleChanges()
+	case input == "/quiet":
+		m.resetComposer()
+		m.feed.quiet, m.feed.expanded = !m.feed.quiet, false
+		m.resetFeed()
+		return true, nil
+	case fields[0] == "/find":
+		m.resetComposer()
+		return true, m.openFind(strings.TrimSpace(strings.TrimPrefix(input, "/find")))
 	case input == "/diff":
 		m.resetComposer()
 		return true, loadWorkspaceDiffCmd(m.ctx, m.client)
@@ -770,7 +807,10 @@ func (m Model) afterRun(cmd tea.Cmd) (Model, tea.Cmd) {
 	}
 	next := m.queue[0]
 	m.queue = m.queue[1:]
-	return m, tea.Batch(cmd, m.startTask(next))
+	for i := range m.queue {
+		m.queue[i].sent = false // the run ended without reading them
+	}
+	return m, tea.Batch(cmd, m.startTask(next.text))
 }
 
 func (m Model) updateCommandResult(msg commandResultMsg) (Model, tea.Cmd) {

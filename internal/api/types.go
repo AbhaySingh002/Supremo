@@ -42,6 +42,7 @@ type Client interface {
 	InitializeWorkspace(context.Context) (WorkspaceStatus, error)
 	SubmitPrompt(context.Context, SubmitPromptRequest) (Receipt, error)
 	CancelRun(context.Context, CancelRunRequest) (Run, error)
+	SteerRun(context.Context, SteerRunRequest) (SteerResult, error)
 	RespondInteraction(context.Context, RespondInteractionRequest) error
 	StartAgent(context.Context, StartAgentRequest) (Run, error)
 	ListAgents(context.Context, AgentControlRequest) ([]Agent, error)
@@ -108,6 +109,8 @@ const (
 	EventStepStart          = "step/start"
 	EventStepEnd            = "step/end"
 	EventAssistantChunk     = "assistant/chunk"
+	EventCompactionStart    = "compaction/start" // older messages are being summarized
+	EventCompactionEnd      = "compaction/end"
 	EventUsage              = "usage"
 	EventFinish             = "finish"
 	EventError              = "error"
@@ -596,6 +599,21 @@ type QuestionAnswer struct {
 
 type QuestionAnswers struct {
 	Answers []QuestionAnswer `json:"answers"`
+}
+
+// SteerRunRequest gives a running run a message to read before its next step,
+// or takes one back.
+type SteerRunRequest struct {
+	SessionID string `json:"session_id"`
+	RunID     string `json:"run_id"`
+	Message   string `json:"message"`
+	Withdraw  bool   `json:"withdraw,omitempty"`
+}
+
+// SteerResult says whether it worked. A message that was not accepted will not
+// be read, and one that could not be withdrawn has been read already.
+type SteerResult struct {
+	Accepted bool `json:"accepted"`
 }
 
 type SubmitPromptRequest struct {

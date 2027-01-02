@@ -157,3 +157,20 @@ func TestOnlyOpenAIItselfUsesResponses(t *testing.T) {
 		}
 	}
 }
+
+type silentUntilDone struct{}
+
+func (p *silentUntilDone) Chat(context.Context, *models.Prompt) (*Completion, error) {
+	return nil, fmt.Errorf("a long answer would run into the time limit")
+}
+
+func (p *silentUntilDone) Stream(_ context.Context, _ *models.Prompt, receive func(StreamEvent) error) error {
+	return receive(StreamEvent{Type: StreamEventTextDelta, TextDelta: "summary"})
+}
+
+func TestAWholeAnswerIsReadFromTheStream(t *testing.T) {
+	completion, err := Answer(context.Background(), &silentUntilDone{}, &models.Prompt{})
+	if err != nil || completion.Text != "summary" {
+		t.Fatalf("%+v, %v", completion, err)
+	}
+}

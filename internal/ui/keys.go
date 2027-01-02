@@ -19,6 +19,7 @@ type ComposerKeyMap struct {
 	ToggleMode key.Binding
 	Redraw     key.Binding
 	History    key.Binding
+	Find       key.Binding
 	Suspend    key.Binding
 	Help       key.Binding
 	PgUp       key.Binding
@@ -66,6 +67,7 @@ func newKeyMap() KeyMap {
 			ToggleMode: key.NewBinding(key.WithKeys("shift+tab"), key.WithHelp("shift+tab", "approval mode")),
 			Redraw:     key.NewBinding(key.WithKeys("ctrl+l"), key.WithHelp("ctrl+l", "redraw")),
 			History:    key.NewBinding(key.WithKeys("ctrl+r"), key.WithHelp("ctrl+r", "history")),
+			Find:       key.NewBinding(key.WithKeys("ctrl+f", "super+f"), key.WithHelp("ctrl+f", "find")),
 			Suspend:    key.NewBinding(key.WithKeys("ctrl+z"), key.WithHelp("ctrl+z", "suspend")),
 			Help:       key.NewBinding(key.WithKeys("f1"), key.WithHelp("F1", "help")),
 			PgUp:       key.NewBinding(key.WithKeys("pgup", "shift+up"), key.WithHelp("pgup", "scroll up")),

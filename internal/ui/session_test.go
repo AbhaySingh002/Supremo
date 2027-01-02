@@ -34,7 +34,7 @@ func TestEveryChatSwitchReplacesTheEventStream(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			u := newUITest(t, 100, 30)
 			stream := connected(u)
-			u.m.queue = []string{"for the old chat"}
+			u.m.queue = []queuedMessage{{text: "for the old chat"}}
 			change(u)
 			if !stream.closed || u.m.subscription != nil || u.m.session.ID != "next" || u.m.sessionEpoch != 1 || u.m.surface != surfaceNone || len(u.m.queue) != 0 {
 				t.Fatalf("closed=%t session=%q epoch=%d surface=%v queue=%v", stream.closed, u.m.session.ID, u.m.sessionEpoch, u.m.surface, u.m.queue)
@@ -99,14 +99,14 @@ func TestReloadsCollapseIntoOneFollowUp(t *testing.T) {
 	}
 }
 
-func TestMessagesTypedDuringARunAreQueued(t *testing.T) {
+func TestMessagesTypedDuringARunWaitAndCanBeTakenBack(t *testing.T) {
 	u := newUITest(t, 100, 30)
 	u.startRun()
 	u.key("first follow-up")
 	u.key("enter")
 	u.key("second")
 	u.key("enter")
-	u.want("screen", u.view(), "queued: first follow-up", "queued: second")
+	u.want("screen", u.view(), "❯ first follow-up", "❯ second", "reads these at its next step · ↑ to take it back")
 	if u.m.input.Value() != "" {
 		t.Fatalf("composer kept %q", u.m.input.Value())
 	}

@@ -7,7 +7,7 @@ import (
 
 func TestRegistryPreservesCommandSurface(t *testing.T) {
 	want := []string{
-		"/activity", "/approve", "/auth", "/batman", "/browser", "/btw", "/cancel", "/clear", "/config", "/context", "/copy", "/debug", "/delete-session", "/deny", "/diff", "/doctor", "/dry-run", "/endpoint", "/exit", "/export", "/help", "/init", "/krypton", "/mode", "/model", "/models", "/new", "/plan", "/provider", "/rename-session", "/reset", "/resume", "/session", "/strict", "/superman", "/tasks", "/tools", "/trust", "/usage", "/ux",
+		"/activity", "/approve", "/auth", "/batman", "/browser", "/btw", "/cancel", "/changes", "/clear", "/config", "/context", "/copy", "/debug", "/delete-session", "/deny", "/diff", "/doctor", "/dry-run", "/endpoint", "/exit", "/export", "/find", "/help", "/init", "/krypton", "/mode", "/model", "/models", "/new", "/plan", "/provider", "/quiet", "/rename-session", "/reset", "/resume", "/session", "/strict", "/superman", "/tasks", "/tools", "/trust", "/usage", "/ux",
 	}
 	items := NewRegistry().List()
 	got := make([]string, len(items))

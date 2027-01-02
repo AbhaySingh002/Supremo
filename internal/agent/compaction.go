@@ -254,7 +254,7 @@ func (e *CompactionEngine) Compact(
 	}
 
 	// 3. Request summary from provider
-	completion, err := provider.Chat(ctx, compactionPrompt)
+	completion, err := providers.Answer(ctx, provider, compactionPrompt)
 	if err != nil || completion == nil || strings.TrimSpace(completion.Text) == "" {
 		failErr := err
 		if failErr == nil {

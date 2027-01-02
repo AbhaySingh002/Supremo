@@ -172,6 +172,7 @@ func NewWithRuntimeOverrides(overrides providers.RuntimeOverrides) (*App, error)
 			transcript,
 			newRuntimeHooks(workspace),
 		)
+		appAgent.SetQuestions(questionService)
 		return appAgent, nil
 	})
 	subagents, err := agent.NewSubagentManager(workspace, store, runtimes)

@@ -11,7 +11,6 @@ import (
 	"github.com/AbhaySingh002/supremo/internal/logging"
 	"github.com/AbhaySingh002/supremo/internal/parser"
 	"github.com/AbhaySingh002/supremo/internal/parser/models"
-	"github.com/AbhaySingh002/supremo/internal/protocol"
 	"github.com/AbhaySingh002/supremo/internal/providers"
 	"github.com/AbhaySingh002/supremo/internal/runtime"
 	"github.com/AbhaySingh002/supremo/internal/sessionlog"
@@ -42,20 +41,14 @@ const (
 	stepFatal
 )
 
-func (a *Agent) Followup(session *Session, message models.Message) {
-	a.hooks.NotifyUserInput(runtime.UserInputFollowup)
-	a.inbox.EnqueueTurn(newTurnRequest(session, message, turnConfig{
-		stream: true,
-		makeRequest: func() ContextRequest {
-			return ContextRequest{Session: session, Objective: message.Content, Profile: protocol.Execution}
-		},
-	}))
+// Steer gives the running turn a message to read before its next step. It
+// reports false when no turn will read it.
+func (a *Agent) Steer(text string) bool {
+	return a.inbox.Offer(models.Message{Role: models.RoleUser, Content: text})
 }
 
-func (a *Agent) Steer(message models.Message) {
-	a.hooks.NotifyUserInput(runtime.UserInputSteer)
-	a.inbox.StageNextStep(message)
-}
+// Unsteer takes a message back that the turn has not read yet.
+func (a *Agent) Unsteer(text string) bool { return a.inbox.Withdraw(text) }
 
 func (a *Agent) Cancel() {
 	a.mu.Lock()
@@ -161,10 +154,12 @@ func (a *Agent) runTurn(ctx context.Context, req *TurnRequest) (out TurnResult) 
 	a.phase.Turn++
 	a.phase.Step = 0
 	a.turnCancel = cancel
-	a.consecutiveToolFailures = 0
+	a.work = workDone{started: time.Now()}
 	turn := a.phase.Turn
 	a.mu.Unlock()
 	defer cancel()
+	a.inbox.accept(true)
+	defer a.inbox.accept(false)
 
 	if session.NeedsName && strings.TrimSpace(req.Message.Content) != "" {
 		if err := a.nameSession(session, req.Message.Content); err != nil && a.debug {
@@ -222,6 +217,10 @@ func (a *Agent) runTurn(ctx context.Context, req *TurnRequest) (out TurnResult) 
 			before = out.Text
 			continue
 		case stepContinue:
+			if err := a.checkIn(turnCtx, session); err != nil {
+				out.Err = err
+				return a.finishTurn(turnCtx, session, turn, "aborted", out)
+			}
 			continue
 		case stepBlocked:
 			out.Blocked = true
@@ -230,7 +229,7 @@ func (a *Agent) runTurn(ctx context.Context, req *TurnRequest) (out TurnResult) 
 			out.Err = err
 			return a.finishTurn(turnCtx, session, turn, "error", out)
 		default:
-			if a.inbox.HasNextStep() {
+			if !a.inbox.finish() {
 				continue
 			}
 			out.Err = err
@@ -278,11 +277,22 @@ func (a *Agent) runStep(ctx context.Context, session *Session, cfg turnConfig) (
 			return stepFatal, nil, "", err
 		}
 	}
+	for _, msg := range a.inbox.claimFromUser() {
+		if err := a.appendConfigured(stepCtx, session, cfg, msg); err != nil {
+			return stepFatal, nil, "", err
+		}
+		a.hooks.NotifyUserInput(runtime.UserInputSteer)
+		if a.toolManager != nil {
+			a.toolManager.KnowPages(msg.Content)
+		}
+		a.work.added += "\n\nAdded by the user since then: " + msg.Content
+	}
 
 	request := ContextRequest{Session: session}
 	if cfg.makeRequest != nil {
 		request = cfg.makeRequest()
 		request.Session = session
+		request.Objective += a.work.added
 	}
 	if cfg.taskID != "" {
 		request.TaskID = cfg.taskID
@@ -299,6 +309,11 @@ func (a *Agent) runStep(ctx context.Context, session *Session, cfg turnConfig) (
 	}
 	if err := a.recordContextUsage(ctx, prompt, completion.Usage); err != nil {
 		return stepFatal, parsed, "", fmt.Errorf("persist context usage: %w", err)
+	}
+
+	a.work.steps++
+	if completion.Usage.CostUSD != nil {
+		a.work.cost += *completion.Usage.CostUSD
 	}
 
 	if parsed.TurnProgress == nil && completion.Text != "" {
@@ -364,6 +379,9 @@ func (a *Agent) completeStep(ctx context.Context, session *Session, request Cont
 		if cfg.continuing {
 			prompt.Reminder += "\n\nYour last message was cut off by the length limit. Continue exactly where it stops, without repeating anything or commenting on it. If you were about to write a large file, write it in smaller parts."
 		}
+		if a.work.failedSteps >= failedStepsReminder {
+			prompt.Reminder += fmt.Sprintf("\n\nYour last %d steps all failed. Do not repeat them: find the cause and try another way, or stop and tell the user what is in the way.", a.work.failedSteps)
+		}
 		if err = freezeProviderRequest(prompt); err != nil {
 			return nil, nil, nil, err
 		}
@@ -423,11 +441,6 @@ func validatePressureResult(result PressureResult, beforeGeneration uint64) erro
 	return nil
 }
 
-// maxConsecutiveToolFailures bounds how many failed tool results may
-// accumulate in a turn without an intervening success before the turn is
-// aborted instead of continuing the recovery loop.
-const maxConsecutiveToolFailures = 5
-
 func (a *Agent) finishTools(ctx context.Context, session *Session, cfg turnConfig, prompt *models.Prompt, parsed *parser.Response) (stepStatus, error) {
 	logging.Info("Executing %d tool call(s)", len(parsed.ToolCalls))
 	toolCtx := promptToolContext(ctx, prompt)
@@ -439,12 +452,7 @@ func (a *Agent) finishTools(ctx context.Context, session *Session, cfg turnConfi
 		TaskID: taskID,
 	}
 	summary := a.executeAll(toolCtx, session, parsed.ToolCalls, opts)
-
-	// Bounded recovery: every failure is already committed as an observation,
-	// so aborting here leaves the model context intact for the run report.
-	if a.consecutiveToolFailures >= maxConsecutiveToolFailures {
-		return stepFatal, fmt.Errorf("turn aborted after %d consecutive failed tool results", a.consecutiveToolFailures)
-	}
+	a.work.noteTools(summary.Observations)
 
 	lastAction := ""
 	if len(parsed.ToolCalls) > 0 {

@@ -187,24 +187,17 @@ func (m *RuntimeManager) Release(sessionID string) {
 	}
 }
 
-func (m *RuntimeManager) SteerSession(sessionID string, message models.Message) bool {
-	if runtime := m.existing(sessionID); runtime != nil {
-		runtime.Steer(message)
-		return true
+// SteerSession gives a chat's running turn a message, or takes one back that
+// it has not read yet. It reports whether that worked.
+func (m *RuntimeManager) SteerSession(sessionID, text string, withdraw bool) bool {
+	runtime := m.existing(sessionID)
+	switch {
+	case runtime == nil:
+		return false
+	case withdraw:
+		return runtime.Unsteer(text)
 	}
-	return false
-}
-
-func (m *RuntimeManager) FollowupSession(sessionID string, session *Session, message models.Message) error {
-	if session == nil || session.ID != sessionID {
-		return errors.New("session does not match runtime")
-	}
-	runtime, err := m.For(sessionID)
-	if err != nil {
-		return err
-	}
-	runtime.Followup(session, message)
-	return nil
+	return runtime.Steer(text)
 }
 
 func (m *RuntimeManager) CancelSession(sessionID string) bool {

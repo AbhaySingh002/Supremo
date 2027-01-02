@@ -1,62 +1,59 @@
 package rendering
 
 import (
-	"bytes"
+	"image/color"
 	"strings"
 
+	"charm.land/lipgloss/v2"
 	"github.com/alecthomas/chroma/v3"
-	"github.com/alecthomas/chroma/v3/formatters"
 	"github.com/alecthomas/chroma/v3/lexers"
 	chromastyles "github.com/alecthomas/chroma/v3/styles"
+
+	"github.com/AbhaySingh002/supremo/internal/ui/theme"
 )
 
-// HighlightDiff formats a unified git diff directly using Chroma's diff lexer,
-// avoiding Markdown Goldmark parsing and AST construction overhead.
-func HighlightDiff(diff string, ascii bool) string {
-	return HighlightSource(diff, "diff", "", ascii)
+// codeTheme names the syntax colours. Both stay readable on the terminal's
+// background and on the tints behind changed lines.
+func codeTheme() string {
+	if theme.Light() {
+		return "github"
+	}
+	return "github-dark"
 }
 
-// HighlightSource formats source code directly using Chroma's ANSI terminal formatter.
-// Lexer selection follows: explicit language -> filename match -> content analysis -> fallback.
-func HighlightSource(source, language, filename string, ascii bool) string {
-	if ascii || strings.TrimSpace(source) == "" {
-		return source
-	}
+// Span is a piece of code in one colour. Without a colour it is drawn in the
+// terminal's own.
+type Span struct {
+	Text  string
+	Color color.Color
+}
 
-	var lexer chroma.Lexer
-	if language != "" {
-		lexer = lexers.Get(language)
-	}
-	if lexer == nil && filename != "" {
-		lexer = lexers.Match(filename)
-	}
-	if lexer == nil && source != "" {
-		lexer = lexers.Analyse(source)
-	}
+// HighlightLines colours source code line by line. It returns nil when the
+// file's language is unknown: a wrong guess is worse than plain text.
+func HighlightLines(source, filename string) [][]Span {
+	lexer := lexers.Match(filename)
 	if lexer == nil {
-		lexer = lexers.Fallback
+		return nil
 	}
-	lexer = chroma.Coalesce(lexer)
-
-	style := chromastyles.Get("github-dark")
-	if style == nil {
-		style = chromastyles.Fallback
-	}
-
-	formatter := formatters.TTY256
-	if formatter == nil {
-		formatter = formatters.Fallback
-	}
-
-	iterator, err := lexer.Tokenise(source)
+	tokens, err := chroma.Coalesce(lexer).Tokenise(source)
 	if err != nil {
-		return source
+		return nil
 	}
-
-	var buf bytes.Buffer
-	if err := formatter.Format(&buf, style, iterator); err != nil {
-		return source
+	style := chromastyles.Get(codeTheme())
+	plain := style.Get(chroma.Text).Colour
+	var lines [][]Span
+	for line := range chroma.SplitTokensIntoLines(tokens) {
+		spans := make([]Span, 0, len(line))
+		for _, token := range line {
+			span := Span{Text: strings.TrimSuffix(token.Value, "\n")}
+			if colour := style.Get(token.Type).Colour; colour.IsSet() && colour != plain {
+				span.Color = lipgloss.Color(colour.String())
+			}
+			if span.Text != "" {
+				spans = append(spans, span)
+			}
+		}
+		lines = append(lines, spans)
 	}
-
-	return strings.TrimSpace(buf.String())
+	return lines
 }

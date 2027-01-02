@@ -59,7 +59,7 @@ func TestPlanQuestionModelNavigationAndCustomAnswer(t *testing.T) {
 		t.Fatal("expected custom answer mode active after 'c'")
 	}
 	customView := m.View(100, 20)
-	if !strings.Contains(customView, "Custom answer:") {
+	if !strings.Contains(customView, "Your own answer") {
 		t.Fatalf("expected custom answer prompt in view:\n%s", customView)
 	}
 
@@ -84,7 +84,7 @@ func TestPlanQuestionIsHeightBoundedAndScrollable(t *testing.T) {
 		t.Fatalf("plan view height = %d, want <= 12\n%s", height, ansi.Strip(view))
 	}
 	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnd})
-	if bottom := ansi.Strip(m.View(60, 12)); !strings.Contains(bottom, "Option 12") {
+	if bottom := ansi.Strip(m.View(60, 12)); !strings.Contains(bottom, "13. Write your own answer") {
 		t.Fatalf("End did not reveal final option:\n%s", bottom)
 	}
 	m.SetOption(11)

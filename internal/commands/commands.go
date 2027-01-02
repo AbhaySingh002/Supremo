@@ -36,6 +36,9 @@ const (
 	Copy         Kind = "copy"
 	Export       Kind = "export"
 	Diff         Kind = "diff"
+	Changes      Kind = "changes"
+	Find         Kind = "find"
+	Quiet        Kind = "quiet"
 	Cancel       Kind = "cancel"
 	Tools        Kind = "tools"
 	Activity     Kind = "activity"
@@ -137,6 +140,9 @@ func standardCommands() []Command {
 		cmd("/copy", "Copy the last assistant response", Copy, none),
 		cmd("/export", "Export the chat to Markdown", Export, between(0, 1, "[file]")),
 		cmd("/diff", "Inspect workspace uncommitted changes", Diff, none),
+		cmd("/changes", "Show or hide this chat's edits beside the chat", Changes, none),
+		cmd("/find", "Find a word in this chat", Find, nil),
+		cmd("/quiet", "Show only questions, answers, and one line of work", Quiet, none),
 		cmd("/cancel", "Cancel the active run or Plan Mode", Cancel, none),
 		cmd("/tools", "List tools and approval policies", Tools, none),
 		cmd("/activity", "Show recent tool activity", Activity, none),

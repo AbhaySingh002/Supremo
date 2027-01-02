@@ -140,6 +140,9 @@ supremo
 | `/plan [goal]` | Toggle Plan Mode or research objective |
 | `/trust [allow]` | View or grant workspace trust |
 | `/diff` | Interactive workspace diff viewer |
+| `/changes` | Show what Supremo changed in this chat beside the chat |
+| `/find` | Find a word in the chat (also <kbd>Ctrl</kbd>+<kbd>F</kbd>) |
+| `/quiet` | Show only questions, answers, and one line for the work between them |
 | `/browser [on\|off]` | Turn web access on or off, or add the Obscura browser |
 | `/tasks` | Inspect durable tasks, checklists, and plan state |
 | `/resume` / `/session` | Search, switch, or delete earlier chats |
@@ -162,12 +165,13 @@ supremo
 | Wheel, <kbd>PgUp</kbd> / <kbd>PgDn</kbd> | Chat | Scroll; <kbd>Ctrl</kbd>+<kbd>Home</kbd> / <kbd>Ctrl</kbd>+<kbd>End</kbd> jump to the first or latest message |
 | Drag | Chat | Select and copy text |
 | Click | Chat | Open a folded step such as "Searched 3 times, read 2 files", or show the output of one row |
-| <kbd>Enter</kbd> | Active Run | Queue a message for when the run ends |
+| <kbd>Enter</kbd> | Active Run | Send a message; Supremo reads it at its next step |
+| <kbd>↑</kbd> | Active Run | Take back a message that it has not read yet |
 | <kbd>Esc</kbd> | Global | Stop the run or close the open dialog |
 | <kbd>Ctrl</kbd>+<kbd>C</kbd> | Global | Stop the run, clear the prompt, or exit when pressed twice |
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Composer | Suspend to the shell (`fg` returns) |
 
-Supremo uses the whole terminal window and gives your previous screen back when you exit. The bar at the top stays in place while the chat scrolls; its brain moves while Supremo works, turns blue when it needs your permission, and green or red when a run ends. Set `SUPREMO_ANIMATIONS=off` for a still interface. To use your terminal's own text selection instead, hold <kbd>Fn</kbd> in Terminal.app, <kbd>Option</kbd> in iTerm2, or <kbd>Shift</kbd> in most other terminals while dragging.
+Supremo uses the whole terminal window and gives your previous screen back when you exit. The bar at the top stays in place while the chat scrolls. It shows what the chat is about, the model, and the folder. Its brain moves while Supremo works, turns blue when it needs your permission, and green or red when a run ends. Work that changed files or ran commands ends with one line that sums it up. The corner under the prompt shows how full the model's context is, and turns red when little is left. Set `SUPREMO_ANIMATIONS=off` for a still interface. To use your terminal's own text selection instead, hold <kbd>Fn</kbd> in Terminal.app, <kbd>Option</kbd> in iTerm2, or <kbd>Shift</kbd> in most other terminals while dragging.
 
 #### Continue a chat
 

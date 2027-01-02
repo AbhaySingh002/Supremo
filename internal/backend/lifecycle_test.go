@@ -192,3 +192,13 @@ func TestRecoveryAfterRestartClosesInterruptedRun(t *testing.T) {
 		t.Fatalf("interrupted run after restart: started=%v end=%+v err=%v", started, end, err)
 	}
 }
+
+func TestOnlyTheRunItWasWrittenForGetsAMessage(t *testing.T) {
+	service, _ := lifecycleService(t)
+	for _, runID := range []string{"", "an older run"} {
+		result, err := service.SteerRun(context.Background(), api.SteerRunRequest{SessionID: "chat", RunID: runID, Message: "hello"})
+		if result.Accepted || (err == nil) != (runID != "") {
+			t.Errorf("run %q: %+v, %v", runID, result, err)
+		}
+	}
+}

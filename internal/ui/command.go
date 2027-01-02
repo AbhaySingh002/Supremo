@@ -173,7 +173,7 @@ func setPlanModeCmd(ctx context.Context, client api.Client, session api.Session,
 
 func backendIntent(kind commands.Kind) bool {
 	switch kind {
-	case commands.Help, commands.Copy, commands.Exit, commands.Krypton, commands.Diff, commands.SideQuestion, commands.Approve, commands.Deny, commands.Trust, commands.Browser, commands.Tasks:
+	case commands.Help, commands.Copy, commands.Exit, commands.Krypton, commands.Diff, commands.Changes, commands.Find, commands.Quiet, commands.SideQuestion, commands.Approve, commands.Deny, commands.Trust, commands.Browser, commands.Tasks:
 		return false
 	default:
 		return true
@@ -505,11 +505,11 @@ func (m Model) tasksText() string {
 		lines = append(lines, "subagent "+agent.Label+": "+agent.Status)
 	}
 	for _, message := range m.queue {
-		first, _, _ := strings.Cut(message, "\n")
-		lines = append(lines, "queued: "+first)
+		first, _, _ := strings.Cut(message.text, "\n")
+		lines = append(lines, "waiting to be read: "+first)
 	}
 	if len(lines) == 1 {
-		lines = append(lines, "No checklist, subagents, or queued messages.")
+		lines = append(lines, "No checklist, subagents, or waiting messages.")
 	}
 	return strings.Join(lines, "\n")
 }

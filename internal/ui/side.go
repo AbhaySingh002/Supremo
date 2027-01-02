@@ -34,14 +34,22 @@ type sidePanel struct {
 // sideBesideWidth is the narrowest terminal with room for both panes.
 const sideBesideWidth = 110
 
-func (m Model) sideBeside() bool { return m.side.open && m.width >= sideBesideWidth }
+// sideBeside reports whether a panel stands beside the chat. The workspace diff
+// needs the width itself.
+func (m Model) sideBeside() bool {
+	return m.width >= sideBesideWidth && (m.side.open || m.changes.open && m.surface != surfaceDiff)
+}
 
 // sideColumns is how many columns the panel takes from the chat.
 func (m Model) sideColumns() int {
 	if !m.sideBeside() {
 		return 0
 	}
-	return max(42, min(64, m.width*2/5))
+	most := 64
+	if !m.side.open {
+		most = 90 // code needs more room than an answer
+	}
+	return max(42, min(most, m.width*2/5))
 }
 
 // chatColumns is the width left for the chat.
@@ -238,9 +246,14 @@ func (m Model) sideCard() string {
 
 // besideSide puts the panel to the right of the chat's rows.
 func (m Model) besideSide(rows []string) []string {
-	chat, panel := m.chatColumns(), m.sideRows()
+	chat, panel := m.chatColumns(), []string(nil)
+	if m.side.open {
+		panel = m.sideRows()
+	} else {
+		panel = m.changesRows()
+	}
 	edge := m.styles.Rule
-	if m.surface == surfaceSideQuestion {
+	if m.surface == surfaceSideQuestion || m.surface == surfaceChanges {
 		edge = m.styles.Accent
 	}
 	divider := edge.Render(m.styles.Glyph("│", "|")) + " "

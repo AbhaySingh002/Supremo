@@ -35,6 +35,11 @@ type Inbox struct {
 	mu       sync.Mutex
 	nextTurn []*TurnRequest
 	nextStep []models.Message
+
+	// What the user adds during a turn. It is accepted only while the turn is
+	// sure to read it; until then the sender keeps it.
+	fromUser  []models.Message
+	accepting bool
 }
 
 func newTurnRequest(session *Session, msg models.Message, cfg turnConfig) *TurnRequest {
@@ -93,4 +98,58 @@ func (in *Inbox) HasNextStep() bool {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	return len(in.nextStep) > 0
+}
+
+// Offer hands a user's message to the running turn. It reports false when no
+// turn will read it.
+func (in *Inbox) Offer(message models.Message) bool {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if in.accepting {
+		in.fromUser = append(in.fromUser, message)
+	}
+	return in.accepting
+}
+
+// Withdraw takes back the newest offered message with this text. It reports
+// false when the turn has already read it.
+func (in *Inbox) Withdraw(text string) bool {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	for i := len(in.fromUser) - 1; i >= 0; i-- {
+		if in.fromUser[i].Content == text {
+			in.fromUser = append(in.fromUser[:i:i], in.fromUser[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+// accept opens the inbox for the user's messages, or closes it and forgets
+// what nobody will read.
+func (in *Inbox) accept(open bool) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.accepting, in.fromUser = open, nil
+}
+
+// claimFromUser returns what the user has added since the last step.
+func (in *Inbox) claimFromUser() []models.Message {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	messages := in.fromUser
+	in.fromUser = nil
+	return messages
+}
+
+// finish closes the inbox when nothing is waiting, in one step with the check,
+// so that a message cannot arrive in between and be lost.
+func (in *Inbox) finish() bool {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if len(in.nextStep) > 0 || len(in.fromUser) > 0 {
+		return false
+	}
+	in.accepting = false
+	return true
 }

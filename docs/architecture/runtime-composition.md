@@ -7,7 +7,7 @@ session-local mutable pieces on demand.
 ~~~text
 cmd/supremo
 → app.NewWithRuntimeOverrides
-  → persistent workspace trust store (security.TrustStore)
+  → persistent workspace trust store (security.TrustManager)
   → workspace state store, journaled to <data dir>/workspaces/<id>/ and replayed on start
   → provider registry and provider manager
   → dynamic tool registry, question service, interaction broker
@@ -35,10 +35,10 @@ state.
 
 There are two layers above the Agent:
 
-- app.AgentAPI keeps the CLI and existing TUI on a stable backend seam. Both a
-  plain Agent in focused tests and RuntimeManager in production satisfy it.
-- backend.API is the versioned, transport-neutral contract for clients that
-  need sessions, durable asynchronous runs, interactions, subagents, and
+- app.AgentAPI serves only one-shot CLI runs and focused tests. Both a plain
+  Agent and RuntimeManager satisfy it.
+- api.Client is the versioned, transport-neutral contract for the TUI and every
+  other client that needs sessions, durable asynchronous runs, interactions, subagents, and
   subscriptions. internal/transport/http exposes it over loopback-only JSON
   RPC and Server-Sent Events (SSE), protected by a bearer token.
 
@@ -58,7 +58,7 @@ internal/app registers built-in capabilities explicitly:
 | Tool | tools.Tool and tools.ToolMetadata | tool registry |
 | Tool hooks | before/after/user-input observer contracts | runtime hook set |
 | Human interaction | question service and interaction broker | app/backend |
-| Workspace security | security.TrustStore and restricted mode | security |
+| Workspace security | security.TrustManager and restricted mode | security |
 | Shell inspection | hostexec.ValidateReadOnlyCommand AST parser | hostexec |
 | Client updates | durable events plus agent.ProgressEvent | backend subscription |
 

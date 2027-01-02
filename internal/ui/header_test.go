@@ -38,12 +38,19 @@ func TestStartScreenFitsTheWindow(t *testing.T) {
 func TestTopBarStaysWhileTheChatScrolls(t *testing.T) {
 	u := newUITest(t, 120, 36)
 	u.m.provider, u.m.modelName, u.m.workspace = "openrouter", "a-model", "/work/app"
+	u.m.session.Name = "Fix the rounding\nin checkout"
 	longChat(u, 100)
 	bar := strings.Join(u.rows()[:u.chatTop()], "\n")
-	u.want("top bar", bar, "░█▀▀░█░█", "openrouter · a-model", "/work/app")
+	u.want("top bar", bar, "░█▀▀░█░█", "Fix the rounding in checkout", "openrouter · a-model", "/work/app")
+	if u.chatTop() != 4 {
+		t.Fatalf("the top bar is %d rows high, want 4:\n%s", u.chatTop(), bar)
+	}
 	if !hasBrain(bar) {
 		t.Fatalf("the top bar has no brain:\n%s", bar)
 	}
+	u.m.session.Name = "Session 2027-01-02 20:25"
+	u.want("unnamed chat", u.view(), "New chat")
+	u.m.session.Name = "Fix the rounding\nin checkout"
 	u.key("home")
 	if got := strings.Join(u.rows()[:u.chatTop()], "\n"); got != bar {
 		t.Fatalf("scrolling changed the top bar:\n%s", got)

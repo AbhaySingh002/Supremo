@@ -271,6 +271,9 @@ func (s *Server) dispatch(ctx context.Context, request api.RPCRequest) (any, err
 	case "run.cancel":
 		var params api.CancelRunRequest
 		return call(ctx, request.Params, &params, s.backend.CancelRun)
+	case "run.steer":
+		var params api.SteerRunRequest
+		return call(ctx, request.Params, &params, s.backend.SteerRun)
 	case "interaction.respond":
 		var params api.RespondInteractionRequest
 		if err := decodeParams(request.Params, &params); err != nil {

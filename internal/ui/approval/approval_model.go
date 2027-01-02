@@ -220,16 +220,14 @@ func (m *ApprovalModel) View(width, maxHeight int) string {
 	cardWidth := max(20, width)
 	innerWidth := max(16, cardWidth-m.styles.Modal.GetHorizontalFrameSize())
 
-	promptText := FormatPrompt(m.tool, m.arguments)
-	actionHeader := m.styles.Text.Bold(true).Render(promptText)
-
+	question := m.styles.ApprovalDanger.Render(FormatPrompt(m.tool))
 	choices := m.choiceView(innerWidth)
-	footer := m.styles.Muted.Render("↑↓ select · 1-4 quick pick · enter confirm · esc deny")
+	footer := m.styles.Muted.Render("↑↓ or 1-4 choose · enter confirm · esc deny")
 	if m.deciding {
-		footer = m.styles.Accent.Render("Submitting decision...")
+		footer = m.styles.Accent.Render("Sending your answer…")
 	}
 
-	fixed := 4 + lipgloss.Height(actionHeader) + lipgloss.Height(choices) + lipgloss.Height(footer)
+	fixed := 4 + lipgloss.Height(question) + lipgloss.Height(choices) + lipgloss.Height(footer)
 	// Blank lines around the choices give way first in a short window.
 	roomy := maxHeight-fixed >= 4
 	if roomy {
@@ -251,7 +249,7 @@ func (m *ApprovalModel) View(width, maxHeight int) string {
 		for _, l := range strings.Split(content, "\n") {
 			for _, row := range strings.Split(ansi.Hardwrap(l, innerWidth, true), "\n") {
 				if strings.HasPrefix(row, "$ ") {
-					styledLines = append(styledLines, m.styles.Accent.Render(row))
+					styledLines = append(styledLines, m.styles.Title.Render(row))
 				} else {
 					styledLines = append(styledLines, m.styles.Muted.Render(row))
 				}
@@ -263,7 +261,7 @@ func (m *ApprovalModel) View(width, maxHeight int) string {
 		argBody = m.body.View()
 	}
 
-	bodyLines := []string{actionHeader, argBody}
+	bodyLines := []string{argBody}
 	if roomy {
 		bodyLines = append(bodyLines, "", choices, "", footer)
 	} else {
@@ -273,7 +271,7 @@ func (m *ApprovalModel) View(width, maxHeight int) string {
 		bodyLines = append(bodyLines, m.styles.Error.Render("× "+m.err))
 	}
 
-	return components.Card(m.styles.Modal, cardWidth, m.styles.ApprovalDanger.Render("Permission required"), strings.Join(bodyLines, "\n"))
+	return components.Card(m.styles.Modal, cardWidth, question, strings.Join(bodyLines, "\n"))
 }
 
 func (m *ApprovalModel) choiceView(width int) string {
@@ -316,7 +314,7 @@ func FormatArguments(tool, arguments string) string {
 			command = hostexec.QuoteArgs(command, args)
 		}
 		if command != "" {
-			lines := []string{"Shell", "$ " + command}
+			lines := []string{"$ " + command}
 			if directory, _ := values["directory"].(string); directory != "" {
 				lines = append(lines, "in  "+directory)
 			}
@@ -363,17 +361,19 @@ func FormatArguments(tool, arguments string) string {
 	return strings.Join(lines, "\n")
 }
 
-// FormatPrompt returns a friendly explanation of the tool being executed.
-func FormatPrompt(tool, arguments string) string {
+// FormatPrompt asks the one question the dialog is about.
+func FormatPrompt(tool string) string {
 	switch tool {
-	case "write_file", "replace_in_file":
-		return "Write / modify file on disk?"
+	case "write_file":
+		return "Write this file?"
+	case "replace_in_file":
+		return "Change this file?"
 	case "delete_file":
-		return "Delete file from disk?"
+		return "Delete this file?"
 	case "rename_file":
-		return "Rename file on disk?"
+		return "Rename this file?"
 	case "execute_command":
-		return "Run shell command?"
+		return "Run this command?"
 	case "browser_act":
 		return "Do this on the web page?"
 	case "web_fetch":
@@ -381,6 +381,6 @@ func FormatPrompt(tool, arguments string) string {
 	case "read_file":
 		return "Read this file? It may hold passwords or keys."
 	default:
-		return "Execute tool: " + tool + "?"
+		return "Allow " + strings.ReplaceAll(tool, "_", " ") + "?"
 	}
 }

@@ -24,6 +24,7 @@ const (
 	entryThought
 	entryError
 	entryTodos
+	entryWork // what a finished run did, in one line
 )
 
 // transcriptEntry is one item of the conversation. Entries are append-only
@@ -76,7 +77,7 @@ func (m Model) midway(index int) bool {
 
 // activityRow reports whether an entry is a progress row of a turn.
 func activityRow(entry transcriptEntry) bool {
-	return entry.kind == entryThought || entry.kind == entryTool || entry.kind == entryStatus
+	return entry.kind == entryThought || entry.kind == entryTool || entry.kind == entryStatus || entry.kind == entryWork
 }
 
 // gutter is the margin on both sides of the chat.
@@ -113,7 +114,7 @@ func (m Model) renderEntry(entry transcriptEntry, expanded bool) string {
 		return m.renderPrompt(body)
 	case entryCommand:
 		return hang(m.styles.User.Render(m.styles.Glyph("❯", ">")), m.styles.Muted.Render(entry.content))
-	case entryStatus:
+	case entryStatus, entryWork:
 		return hang(m.styles.Muted.Render(m.styles.Glyph("·", "-")), m.styles.Muted.Render(entry.content))
 	case entryTool:
 		return m.renderTool(entry, expanded)

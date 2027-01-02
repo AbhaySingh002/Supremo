@@ -87,7 +87,7 @@ func (m Model) modelLabel() string {
 }
 
 // statusLine is the one line under the composer: how tools are approved and
-// what needs attention on the left, model and context use on the right.
+// what needs attention on the left, how full the context is in the corner.
 func (m Model) statusLine() string {
 	if m.hint != "" {
 		return components.Truncate(m.styles.Warning.Render(m.hint), m.textWidth())
@@ -110,6 +110,9 @@ func (m Model) statusLine() string {
 	if m.feed.expanded {
 		left = append(left, m.styles.Info.Render("full detail: ctrl+o to close"))
 	}
+	if m.feed.quiet && !m.feed.expanded {
+		left = append(left, m.styles.Info.Render("quiet view: /quiet to leave"))
+	}
 	if m.session.DryRun {
 		left = append(left, m.styles.Warning.Render("dry run"))
 	}
@@ -119,15 +122,16 @@ func (m Model) statusLine() string {
 	if layout := m.composerLayout(); len(layout.rows) > layout.visibleRows {
 		left = append(left, m.styles.Muted.Render(fmt.Sprintf("line %d of %d", composerCursorRow(layout)+1, len(layout.rows))))
 	}
-	right := make([]string, 0, 3) // the first to go when space is short
+	right := make([]string, 0, 2) // the first to go when space is short
 	if m.debug {
 		right = append(right, m.session.ID)
 	}
 	if usage := tokenSummary(m.inputTokens, m.outputTokens, m.contextLimit); usage != "" {
-		if m.contextLimit > 0 {
-			right = append(right, m.contextMeter()+" "+m.styles.Muted.Render(usage))
+		style := m.styles.Muted
+		if m.contextLimit > 0 && (m.inputTokens+m.outputTokens)*10 >= m.contextLimit*8 {
+			style = m.styles.Error
 		}
-		right = append(right, m.styles.Muted.Render(usage))
+		right = append(right, style.Render(usage))
 	}
 	joined := strings.Join(left, m.styles.Muted.Render(" · "))
 	if len(left) == 1 && m.trusted {
@@ -142,17 +146,6 @@ func (m Model) statusLine() string {
 		}
 	}
 	return components.Truncate(joined, m.textWidth())
-}
-
-// contextMeter shows how full the model's context window is.
-func (m Model) contextMeter() string {
-	const cells = 10
-	filled := min(cells, ((m.inputTokens+m.outputTokens)*cells+m.contextLimit/2)/m.contextLimit)
-	style := m.styles.Accent
-	if filled >= cells*8/10 {
-		style = m.styles.Error
-	}
-	return style.Render(strings.Repeat(m.styles.Glyph("█", "#"), filled)) + m.styles.Dim.Render(strings.Repeat(m.styles.Glyph("░", "-"), cells-filled))
 }
 
 // renderTodos draws the agent's checklist.
@@ -177,8 +170,8 @@ func (m Model) helpText() string {
 		{"shift+tab", "change approval mode"}, {"ctrl+p", "all commands"}, {"ctrl+t", "toggle plan mode"}, {"ctrl+o", "full detail of every step"},
 		{"wheel, pgup, pgdn", "scroll the chat"}, {"ctrl+home, ctrl+end", "first or latest message"},
 		{"drag", "copy text"}, {"click a step", "show its output"},
-		{"↑ ↓", "previous prompts"}, {"ctrl+r", "search previous prompts"}, {"ctrl+l", "redraw the screen"},
-		{"ctrl+c twice", "exit"}, {"/resume", "switch chats"}, {"/diff", "workspace changes"},
+		{"↑ ↓", "previous prompts"}, {"ctrl+f, ctrl+r", "find in this chat, in your prompts"}, {"ctrl+l", "redraw the screen"},
+		{"ctrl+c twice", "exit"}, {"/resume", "switch chats"}, {"/diff, /changes", "all changes, this chat's changes"},
 	}
 	lines := make([]string, 0, len(rows)+1)
 	for _, row := range rows {

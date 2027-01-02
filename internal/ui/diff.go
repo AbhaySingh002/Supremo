@@ -5,7 +5,10 @@ import (
 	"regexp"
 	"strings"
 
+	"charm.land/lipgloss/v2"
+
 	"github.com/AbhaySingh002/supremo/internal/ui/components"
+	"github.com/AbhaySingh002/supremo/internal/ui/rendering"
 )
 
 // diffLine is one line of a unified diff. sign is '+', '-', ' ', or 0 for the
@@ -63,9 +66,10 @@ func countDiff(details string) (added, removed int) {
 	return added, removed
 }
 
-// renderDiff draws a diff with line numbers, a tinted band per changed line,
-// and a stronger tint on the words that changed. limit 0 shows every line.
-func (m Model) renderDiff(details string, width, limit int) string {
+// renderDiff draws a diff of one file with line numbers, the code's own
+// colours, a tinted band per changed line, and a stronger tint on the words
+// that changed. limit 0 shows every line.
+func (m Model) renderDiff(details, filename string, width, limit int) string {
 	lines := parseDiff(details)
 	if len(lines) == 0 {
 		return ""
@@ -75,30 +79,39 @@ func (m Model) renderDiff(details string, width, limit int) string {
 		digits = max(digits, len(fmt.Sprint(line.number)))
 	}
 	room := max(8, width-digits-3)
+	var code [][]rendering.Span
+	if !m.styles.Ascii {
+		code = highlightDiff(lines, filename)
+	}
 	var rows []string
 	for i, line := range lines {
-		style, strong := m.styles.Faint, m.styles.Faint
+		band, strong, margin := m.styles.Text, m.styles.Text, m.styles.Faint
 		switch line.sign {
 		case 0:
 			rows = append(rows, m.styles.Faint.Render(strings.Repeat(" ", digits-1)+m.styles.Glyph("⋮", ":")))
 			continue
 		case '+':
-			style, strong = m.styles.AddedLine, m.styles.AddedWord
+			band, strong = m.styles.AddedLine, m.styles.AddedWord
+			margin = band.Foreground(m.styles.QuietAdded.GetForeground())
 		case '-':
-			style, strong = m.styles.RemovedLine, m.styles.RemovedWord
+			band, strong = m.styles.RemovedLine, m.styles.RemovedWord
+			margin = band.Foreground(m.styles.QuietRemoved.GetForeground())
+		}
+		spans := []rendering.Span{{Text: line.text}}
+		if code != nil && code[i] != nil {
+			spans = code[i]
+		}
+		from, to := changedWords(lines, i)
+		text := paintLine(spans, from, to, band, strong)
+		if components.Width(line.text) > room {
+			text = lipgloss.Wrap(text, room, "")
 		}
 		gutter := fmt.Sprintf("%*d %c ", digits, line.number, line.sign)
-		// shortcut: a line that wraps gets no word marks; add them if long lines are common.
-		if from, to := changedWords(lines, i); to > from && components.Width(line.text) <= room {
-			rows = append(rows, style.Render(gutter+line.text[:from])+strong.Render(line.text[from:to])+
-				style.Render(line.text[to:]+strings.Repeat(" ", room-components.Width(line.text))))
-			continue
-		}
-		for _, part := range strings.Split(components.Wrap(line.text, room), "\n") {
+		for _, part := range strings.Split(text, "\n") {
 			if line.sign != ' ' {
-				part += strings.Repeat(" ", max(0, room-components.Width(part)))
+				part += band.Render(strings.Repeat(" ", max(0, room-components.Width(part))))
 			}
-			rows = append(rows, style.Render(gutter+part))
+			rows = append(rows, margin.Render(gutter)+part)
 			gutter = strings.Repeat(" ", len(gutter))
 		}
 	}
@@ -106,6 +119,99 @@ func (m Model) renderDiff(details string, width, limit int) string {
 		rows = append(rows[:limit], m.styles.Faint.Render(fmt.Sprintf("%s %s · click or ctrl+o", m.styles.Glyph("…", "..."), countOf(hidden, "more line"))))
 	}
 	return strings.Join(rows, "\n")
+}
+
+// paintLine draws one line of code on its band. The words from..to that
+// changed keep the terminal's own text colour, which reads best on the
+// stronger tint.
+func paintLine(spans []rendering.Span, from, to int, band, strong lipgloss.Style) string {
+	var out strings.Builder
+	at := 0
+	for _, span := range spans {
+		style := band
+		if span.Color != nil {
+			style = band.Foreground(span.Color)
+		}
+		end := at + len(span.Text)
+		a, b := min(max(from, at), end), min(max(to, at), end)
+		for _, piece := range []struct {
+			text  string
+			style lipgloss.Style
+		}{{span.Text[:a-at], style}, {span.Text[a-at : b-at], strong}, {span.Text[b-at:], style}} {
+			if piece.text != "" {
+				out.WriteString(piece.style.Render(piece.text))
+			}
+		}
+		at = end
+	}
+	return out.String()
+}
+
+// highlightDiff colours the old and the new side of a diff as the code they
+// are, so a comment or string that spans lines keeps its colour. Lines it
+// cannot colour are nil.
+func highlightDiff(lines []diffLine, filename string) [][]rendering.Span {
+	code := make([][]rendering.Span, len(lines))
+	for _, side := range []byte{'-', '+'} {
+		var source []string
+		var rows []int
+		for i, line := range lines {
+			if line.sign == side || line.sign == ' ' || line.sign == 0 {
+				source, rows = append(source, line.text), append(rows, i)
+			}
+		}
+		for n, spans := range rendering.HighlightLines(strings.Join(source, "\n"), filename) {
+			var text strings.Builder
+			for _, span := range spans {
+				text.WriteString(span.Text)
+			}
+			if n < len(rows) && text.String() == source[n] {
+				code[rows[n]] = spans
+			}
+		}
+	}
+	return code
+}
+
+// diffCount draws how many lines a change added and removed.
+func (m Model) diffCount(added, removed int) string {
+	return m.styles.QuietAdded.Render(fmt.Sprintf("+%d", added)) + " " + m.styles.QuietRemoved.Render(fmt.Sprintf("-%d", removed))
+}
+
+// renderWorkspaceDiff draws a git diff file by file.
+func (m Model) renderWorkspaceDiff(diff string, width int) string {
+	const start = "diff --git "
+	if !strings.HasPrefix(diff, start) {
+		return diff
+	}
+	var files []string
+	for _, file := range strings.Split("\n"+diff, "\n"+start)[1:] {
+		header, _, _ := strings.Cut(file, "\n@@ ")
+		lines := strings.Split(strings.TrimSpace(header), "\n")
+		_, name, _ := strings.Cut(lines[0], " b/")
+		var notes []string
+		for _, line := range lines[1:] {
+			switch {
+			case strings.HasPrefix(line, "+++ b/"):
+				name = strings.TrimSpace(line[len("+++ b/"):])
+			case strings.HasPrefix(line, "new file"):
+				notes = append(notes, "new file")
+			case strings.HasPrefix(line, "deleted file"):
+				notes = append(notes, "deleted")
+			case strings.HasPrefix(line, "rename from "):
+				notes = append(notes, "was "+line[len("rename from "):])
+			case strings.HasPrefix(line, "Binary files "):
+				notes = append(notes, "binary file")
+			}
+		}
+		title := m.styles.Title.Render(firstNonEmpty(strings.Trim(name, `"`), lines[0]))
+		if added, removed := countDiff(file); added+removed > 0 {
+			title += "  " + m.diffCount(added, removed)
+		}
+		title += m.styles.Muted.Render(strings.Join(append([]string{""}, notes...), " · "))
+		files = append(files, strings.TrimRight(components.Truncate(title, width)+"\n"+m.renderDiff(file, name, width, 0), "\n"))
+	}
+	return strings.Join(files, "\n\n")
 }
 
 // changedWords returns the part of line i that differs from the line it

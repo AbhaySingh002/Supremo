@@ -308,5 +308,9 @@ func summarizeDiff(content string) string {
 	if files == 0 {
 		return "No uncommitted changes"
 	}
-	return fmt.Sprintf("%d files · +%d −%d", files, additions, deletions)
+	unit := "files"
+	if files == 1 {
+		unit = "file"
+	}
+	return fmt.Sprintf("%d %s · +%d −%d", files, unit, additions, deletions)
 }

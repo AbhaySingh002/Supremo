@@ -475,8 +475,8 @@ func TestDriverRepeatedToolFailuresEndTurn(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected repeated tool failures to end the turn")
 	}
-	if !strings.Contains(err.Error(), "consecutive failed tool results") {
-		t.Fatalf("expected circuit-breaker error, got: %v", err)
+	if !strings.Contains(err.Error(), "8 steps in a row that all failed") || !strings.Contains(err.Error(), "disk exploded") {
+		t.Fatalf("expected the reason, got: %v", err)
 	}
 }
 
@@ -528,11 +528,19 @@ func TestDriverSteerAtCompletionStartsNextStep(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("provider did not start")
 	}
-	worker.Steer(models.Message{Role: models.RoleUser, Content: "steer"})
+	if !worker.Steer("steer") || !worker.Steer("not this") || !worker.Unsteer("not this") || worker.Unsteer("never said") {
+		t.Fatal("the running turn did not take or return messages")
+	}
 	close(release)
 	result := <-done
 	if result.Err != nil || result.Text != "steered" {
 		t.Fatalf("result=%#v", result)
+	}
+	if last := life.histories[len(life.histories)-1]; last[len(last)-1].Content != "steer" {
+		t.Fatalf("the model read %#v", last)
+	}
+	if worker.Steer("too late") {
+		t.Fatal("a finished turn took a message nobody will read")
 	}
 	if provider.calls != 2 || countEvents(session, EventStepStart) != 2 {
 		t.Fatalf("calls=%d steps=%d", provider.calls, countEvents(session, EventStepStart))

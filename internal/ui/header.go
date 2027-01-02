@@ -21,7 +21,7 @@ var wordmark = strings.Join([]string{
 const (
 	tagline = "Agentic coding in your local workspace"
 	// barBrainColumns is the size of the brain in the top bar.
-	barBrainColumns = 13
+	barBrainColumns = 10
 	// outcomeGlow is how long the brain shows how a run ended.
 	outcomeGlow = 3 * time.Second
 )
@@ -156,41 +156,43 @@ func (m Model) versionLabel() string {
 	return m.version
 }
 
-// topRows is the bar that stays at the top while the chat scrolls.
+// chatTitle is the chat's name, or "" while it only has the date it began.
+func (m Model) chatTitle() string {
+	_, err := time.Parse("Session 2006-01-02 15:04", m.session.Name)
+	if err == nil || m.session.Name == m.session.ID {
+		return ""
+	}
+	return strings.Join(strings.Fields(cleanText(m.session.Name)), " ")
+}
+
+// topRows is the bar that stays at the top while the chat scrolls: what the
+// chat is about, who answers, and where.
 func (m Model) topRows() []string {
-	m.side.open = false // the bar spans the chat and the panel beside it
+	m.side.open, m.changes.open = false, false // the bar spans the chat and the panel beside it
 	if m.height < 12 {
 		return nil
 	}
 	width := m.textWidth()
-	rule := m.styles.Rule.Render(strings.Repeat(m.styles.Glyph("─", "-"), width))
-	name := m.styles.Title.Render("SUPREMO")
-	if m.atHome() || !m.tallBar() {
-		about := m.placeLabel()
-		if !m.atHome() {
-			about = m.modelLabel() + "  " + about
-		}
-		return []string{components.SplitLine(name+"  "+m.styles.Muted.Render(about), m.styles.Dim.Render(m.versionLabel()), width), rule}
+	rule := func(width int) string { return m.styles.Rule.Render(strings.Repeat(m.styles.Glyph("─", "-"), width)) }
+	if m.atHome() {
+		left := m.styles.Title.Render("SUPREMO") + "  " + m.styles.Muted.Render(m.placeLabel())
+		return []string{components.SplitLine(left, m.styles.Dim.Render(m.versionLabel()), width), rule(width)}
 	}
-	about := []string{
-		components.Join("  ", m.styles.Title.Render("Supremo"), m.styles.Dim.Render(m.versionLabel())),
-		m.styles.Text.Render(m.modelLabel()),
-		m.styles.Muted.Render(m.placeLabel()),
+	title := firstNonEmpty(m.chatTitle(), "New chat")
+	if !m.tallBar() {
+		about := components.Join("  ", m.styles.Title.Render(title), m.styles.Muted.Render(m.modelLabel()), m.styles.Dim.Render(m.placeLabel()))
+		return []string{components.Truncate(m.styles.Accent.Render("SUPREMO")+"  "+about, width), rule(width)}
 	}
-	rows := make([]string, components.BrainRows(barBrainColumns), components.BrainRows(barBrainColumns)+1)
-	logo := strings.Split(wordmark, "\n")
-	left := width - barBrainColumns - 1
-	for i := range rows {
-		text := ""
-		if line := i - (len(rows)-len(logo))/2; line >= 0 && line < len(logo) {
-			text = components.Truncate(m.styles.Accent.Render(logo[line])+"   "+about[line], left)
-		}
-		if i < len(m.brain.frame) {
-			text += strings.Repeat(" ", max(0, width-barBrainColumns-components.Width(text))) + m.brain.frame[i]
-		}
-		rows[i] = text
+	left := width - barBrainColumns - 2
+	rows := strings.Split(wordmark, "\n")
+	for i, about := range []string{m.styles.Title.Render(title), m.styles.Muted.Render(m.modelLabel()), m.styles.Dim.Render(m.placeLabel())} {
+		rows[i] = components.Truncate(m.styles.Accent.Render(rows[i])+"   "+about, left)
 	}
-	return append(rows, rule)
+	rows = append(rows, rule(left))
+	for i := range min(len(rows), len(m.brain.frame)) { // the brain sits at the end of the rule
+		rows[i] += strings.Repeat(" ", max(0, width-barBrainColumns-components.Width(rows[i]))) + m.brain.frame[i]
+	}
+	return rows
 }
 
 // homeTextRows is the height of the start screen without the brain.

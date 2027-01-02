@@ -41,6 +41,7 @@ type activeTask struct {
 	kind    taskKind
 	runID   string
 	started time.Time
+	first   int // where its rows start in the conversation
 }
 
 // InterruptMsg is sent by the CLI signal bridge so terminal signals use the
@@ -70,6 +71,8 @@ const (
 	surfaceDiff
 	surfaceHelp
 	surfaceBrowser
+	surfaceFind
+	surfaceChanges
 )
 
 // Options contains frontend-host behavior that cannot travel over the backend
@@ -108,7 +111,8 @@ type composerModel struct {
 	historyIndex   int
 	historyDraft   string
 	historyQuery   string
-	queue          []string // messages waiting for the active run
+	queue          []queuedMessage // what the user added during the active run
+	steering       bool            // a message is on its way to the run
 	planDraft      bool
 	palette        selectors.CommandMenu
 	paletteOpen    bool
@@ -130,8 +134,11 @@ type surfaceState struct {
 	overlayInput       textinput.Model
 	overlayError       string
 	side               sidePanel
+	changes            changesPanel
+	find               findBar
 	diffViewport       viewport.Model
 	diffSummary        string
+	diffText           string
 }
 
 // Model is Supremo's root Bubble Tea model.
@@ -276,6 +283,8 @@ func (m *Model) restyle() {
 	components.StyleTextInput(&m.overlayInput)
 	components.StyleTextInput(&m.side.input)
 	m.renderSideAnswer()
+	m.redrawChanges()
+	components.StyleTextInput(&m.find.input)
 	m.spinner.Spinner = pulse(st.Ascii, m.brain.still)
 	m.help.Styles.ShortKey, m.help.Styles.FullKey = st.Text, st.Text
 	m.help.Styles.ShortDesc, m.help.Styles.FullDesc = st.Muted, st.Muted
@@ -303,7 +312,7 @@ func (m *Model) beginTask(kind taskKind, runID string) *activeTask {
 	m.endTask()
 	m.nextTaskID++
 	ctx, cancel := context.WithCancel(m.ctx)
-	m.active = &activeTask{id: m.nextTaskID, ctx: ctx, cancel: cancel, kind: kind, runID: runID, started: time.Now()}
+	m.active = &activeTask{id: m.nextTaskID, ctx: ctx, cancel: cancel, kind: kind, runID: runID, started: time.Now(), first: len(m.entries)}
 	m.paletteOpen = false
 	return m.active
 }
@@ -372,6 +381,7 @@ func (m *Model) closeSurface() tea.Cmd {
 	m.overlayInput.Reset()
 	m.overlayInput.Blur()
 	m.diffViewport.SetContent("")
+	m.diffText = ""
 	m.layout()
 	return m.input.Focus()
 }

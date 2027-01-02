@@ -33,7 +33,7 @@ Development builds (`-tags debug`) automatically create structured, timestamped 
 ### Logged Events
 - **Lifecycle**: Startup flags, binary version, session IDs, clean shutdowns.
 - **Panics**: Uncaught panics, panic values, and full runtime stack traces.
-- **Plan Workflow**: State transitions (`PLAN_RESEARCH` → `PLAN_BUILDING` → `PLAN_READY` → `EXECUTING_PLAN`), step starts/completions, and blocked states.
+- **Plan Mode**: Commands and tools denied during research.
 - **Tool Invocations**: Tool call counts, tool execution warnings, non-success statuses, and errors.
 - **Model/Provider Protocols**: Validation failures, protocol repair retries, and dropped completions.
 - **Agent turn lifecycle**: Request IDs, L0–L8 context selection (with provenance and rejections), canonical messages, pre-dispatch provider payloads, parsed turn progress, tool cache vs physical execution, and Request N+1 state transitions.

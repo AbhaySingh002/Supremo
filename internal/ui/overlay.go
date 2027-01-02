@@ -13,7 +13,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/AbhaySingh002/supremo/internal/api"
-	"github.com/AbhaySingh002/supremo/internal/ui/rendering"
 	"github.com/AbhaySingh002/supremo/internal/ui/selectors"
 )
 
@@ -42,7 +41,18 @@ type workspaceDiffLoadedMsg struct {
 	err     error
 }
 
-type diffRenderedMsg struct{ rendered string }
+type diffRenderedMsg struct {
+	rendered string
+	width    int
+}
+
+// renderDiffCmd draws the open workspace diff for the current width.
+func (m Model) renderDiffCmd() tea.Cmd {
+	return func() tea.Msg {
+		width := m.textWidth()
+		return diffRenderedMsg{rendered: m.renderWorkspaceDiff(m.diffText, width), width: width}
+	}
+}
 
 // openSessions shows the saved chats of this workspace.
 func (m *Model) openSessions() tea.Cmd {
@@ -62,11 +72,11 @@ func (m *Model) switchSession(session api.Session) tea.Cmd {
 	m.endTask()
 	m.sessionEpoch++
 	m.session, m.cursor = session, 0
-	m.queue, m.todos, m.agents = nil, nil, nil
+	m.queue, m.todos, m.agents, m.steering = nil, nil, nil, false
 	m.deltas.text, m.deltas.reasoning = "", ""
 	m.refreshing, m.refreshAgain, m.resync = false, false, false
 	m.stopSide()
-	m.pendingInteraction, m.used, m.side = "", false, sidePanel{}
+	m.pendingInteraction, m.used, m.side, m.changes = "", false, sidePanel{}, changesPanel{}
 	m.resetFeed()
 	return tea.Batch(m.closeSurface(), initializeClientCmd(m.ctx, m.client, session.ID, m.sessionEpoch))
 }
@@ -208,12 +218,12 @@ func (m Model) updateDialogResult(msg tea.Msg) (Model, tea.Cmd) {
 			m.diffSummary = msg.summary
 			m.diffViewport.SetContent("Rendering diff…")
 			m.diffViewport.GotoTop()
-			diff, ascii := cleanText(msg.diff), m.styles.Ascii
-			return m, func() tea.Msg { return diffRenderedMsg{rendered: rendering.HighlightDiff(diff, ascii)} }
+			m.diffText = cleanText(msg.diff)
+			return m, m.renderDiffCmd()
 		}
 	case diffRenderedMsg:
-		if m.surface == surfaceDiff {
-			m.diffViewport.SetContent(strings.ReplaceAll(msg.rendered, "\t", "    "))
+		if m.surface == surfaceDiff && msg.width == m.textWidth() {
+			m.diffViewport.SetContent(msg.rendered)
 		}
 	case artifactLoadedMsg:
 		m.applyArtifact(msg)

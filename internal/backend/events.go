@@ -192,6 +192,7 @@ func frontendEvent(kind string) bool {
 	case sessionlog.EventUserMessage, sessionlog.EventAssistantMessage, sessionlog.EventToolResult,
 		sessionlog.EventTurnStart, sessionlog.EventTurnEnd, sessionlog.EventStepStart, sessionlog.EventStepEnd,
 		sessionlog.EventAssistantChunk, sessionlog.EventUsage, sessionlog.EventRetry, sessionlog.EventError, sessionlog.EventFinish,
+		sessionlog.EventCompactionStart, sessionlog.EventCompactionEnd,
 		sessionlog.EventToolCall, sessionlog.EventTodoWrite, sessionlog.EventPlanMode,
 		sessionlog.EventRunQueued, sessionlog.EventRunStart, sessionlog.EventRunEnd,
 		sessionlog.EventInteractionRequest, sessionlog.EventInteractionResolve,

@@ -54,6 +54,7 @@ func (m *Model) applyArtifact(msg artifactLoadedMsg) {
 		}
 	}
 	m.resetFeed()
+	m.redrawChanges()
 	m.dirty = true
 }
 

@@ -81,11 +81,11 @@ func (m Model) updateMouse(msg tea.MouseMsg) (Model, tea.Cmd) {
 	}
 	if _, moving := msg.(tea.MouseMotionMsg); !moving && m.sideBeside() && mouse.X >= m.chatColumns() && mouse.Y >= len(screen.top) && (m.feed.selection == nil || !m.feed.selection.dragging) {
 		if _, ok := msg.(tea.MouseClickMsg); ok && m.surface == surfaceNone {
-			return m, m.openSide("")
+			return m, m.focusPanel()
 		}
 		return m, nil
 	}
-	if _, ok := msg.(tea.MouseClickMsg); ok && m.surface == surfaceSideQuestion && m.sideBeside() && mouse.Y >= len(screen.top)+screen.feedRows {
+	if _, ok := msg.(tea.MouseClickMsg); ok && (m.surface == surfaceSideQuestion || m.surface == surfaceChanges) && m.sideBeside() && mouse.Y >= len(screen.top)+screen.feedRows {
 		return m, m.leaveSide() // the prompt was clicked
 	}
 	if screen.modal {
@@ -175,6 +175,8 @@ func (m Model) updateWheel(msg tea.MouseMsg, screen screenLayout) (Model, tea.Cm
 	}
 	beside := m.sideBeside() && msg.Mouse().X >= m.chatColumns()
 	switch {
+	case beside && !m.side.open:
+		m.changes.scroll += delta
 	case beside || m.surface == surfaceSideQuestion && !m.sideBeside() && msg.Mouse().Y >= len(screen.top)+screen.feedRows:
 		m.scrollSide(delta)
 	case m.surface == surfaceDiff:
@@ -198,7 +200,7 @@ func (m *Model) openEntryAt(line int) tea.Cmd {
 		return nil
 	}
 	clicked := m.feed.line(line)
-	if kind := m.entries[clicked.entry].kind; kind != entryTool && kind != entryThought || ansi.Strip(clicked.text) == "" {
+	if kind := m.entries[clicked.entry].kind; !clicked.header && kind != entryTool && kind != entryThought || ansi.Strip(clicked.text) == "" {
 		return nil
 	}
 	m.toggleStep(clicked)

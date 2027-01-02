@@ -361,6 +361,43 @@ func (m *Model) addRunOutcome(run api.Run) {
 	}
 }
 
+// addWorkSummary closes a run that changed files or ran commands with one line
+// about what it did. Plain answers need none.
+// shortcut: it is not saved, so a resumed chat does not show it; store it with the run if that is missed.
+func (m *Model) addWorkSummary() {
+	if m.active == nil {
+		return
+	}
+	files, commands, added, removed := map[string]bool{}, 0, 0, 0
+	for _, entry := range m.entries[min(m.active.first, len(m.entries)):] {
+		if entry.kind != entryTool || entry.toolStatus == "running" {
+			continue
+		}
+		switch family := toolFamilyFor(entry.tool); {
+		case entry.tool == "execute_command":
+			commands++
+		case family == toolWrite && entry.toolStatus == "completed":
+			files[prettyPath(parseToolArgs(entry.arguments).first("path"), m.workspace)] = true
+			plus, minus := countDiff(entry.details)
+			added, removed = added+plus, removed+minus
+		}
+	}
+	if len(files)+commands == 0 {
+		return
+	}
+	notes := []string{"Worked for " + firstNonEmpty(formatDuration(time.Since(m.active.started)), "0s")}
+	if len(files) > 0 {
+		notes = append(notes, fmt.Sprintf("edited %s (+%d -%d)", countOf(len(files), "file"), added, removed))
+	}
+	if commands > 0 {
+		notes = append(notes, "ran "+countOf(commands, "command"))
+	}
+	if len(files) > 0 && m.workspaceInfo.branch != "" {
+		notes = append(notes, "/diff to review")
+	}
+	m.appendEntry(entryWork, strings.Join(notes, " · "))
+}
+
 // finishRun settles everything the run left open and releases it.
 func (m *Model) finishRun(run api.Run) {
 	m.flushDeltas()
@@ -377,6 +414,9 @@ func (m *Model) finishRun(run api.Run) {
 		m.todos = nil
 	}
 	m.addRunOutcome(run)
+	if run.Status == "completed" {
+		m.addWorkSummary()
+	}
 	m.endTask()
 	switch run.Status {
 	case "completed":
@@ -409,8 +449,9 @@ func (m Model) applyAPIEvent(event api.Event) (Model, tea.Cmd) {
 			return m, m.appendThoughtChunk(chunk.Event.ReasoningDelta)
 		}
 	case api.EventUserMessage:
-		// Prompts typed here are already shown.
-		if message, err := decodeEvent[api.CompletedMessage](event); err == nil && m.foreignRun {
+		// Prompts typed here are already shown; messages added during the run
+		// appear where the run read them.
+		if message, err := decodeEvent[api.CompletedMessage](event); err == nil && !m.readMessage(message.Content) && m.foreignRun {
 			m.foreignRun = false
 			m.appendEntry(entryUser, message.Content)
 		}
@@ -430,6 +471,11 @@ func (m Model) applyAPIEvent(event api.Event) (Model, tea.Cmd) {
 			m.todos = update.Todos
 		}
 	case api.EventTurnStart, api.EventStepStart:
+		m.activityText = "Thinking"
+		return m, m.steer()
+	case api.EventCompactionStart:
+		m.activityText = "Summarizing older messages to make room"
+	case api.EventCompactionEnd:
 		m.activityText = "Thinking"
 	case api.EventRetry:
 		detail, _ := decodeEvent[api.RetryDetail](event)
@@ -526,6 +572,12 @@ func (m *Model) endTool(result api.ToolResult) {
 	}
 	finishTool(entry, status, result.Content)
 	m.dirty = true
+	switch toolFamilyFor(entry.tool) {
+	case toolWrite, toolDelete, toolRename:
+		if entry.toolStatus == "completed" {
+			m.showChange()
+		}
+	}
 }
 
 // runningTool finds the open row of a call. Settled rows are never revisited.
@@ -558,7 +610,7 @@ func runScopedEvent(kind string) bool {
 	switch kind {
 	case api.EventAssistantMessage, api.EventAssistantChunk, api.EventToolCall, api.EventToolResult,
 		api.EventTurnStart, api.EventTurnEnd, api.EventStepStart, api.EventStepEnd,
-		api.EventUsage, api.EventRetry, api.EventError, api.EventFinish,
+		api.EventUsage, api.EventRetry, api.EventError, api.EventFinish, api.EventCompactionStart, api.EventCompactionEnd,
 		api.EventRunStart, api.EventRunEnd, api.EventInteractionRequest, api.EventInteractionResolve:
 		return true
 	default:

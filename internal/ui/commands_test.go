@@ -119,7 +119,7 @@ func TestCommandsDuringARunLeaveItAlone(t *testing.T) {
 		t.Fatal("a command result started the queued message during the run")
 	}
 	u.command("/tasks")
-	u.want("chat", u.chat(), "Plan Mode is off.", "queued: and then this")
+	u.want("chat", u.chat(), "Plan Mode is off.", "waiting to be read: and then this")
 	u.command("/new")
 	u.want("status line", u.view(), "/new has to wait for the current run")
 	u.command("/side hello")

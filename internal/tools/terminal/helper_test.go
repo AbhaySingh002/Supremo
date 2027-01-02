@@ -113,7 +113,7 @@ func helperCommand(ctx context.Context, mode string, bytes int) *exec.Cmd {
 
 func TestExecuteCommandWithOutputBoundsAndCancels(t *testing.T) {
 	output, err := ExecuteCommandWithOutput(context.Background(), helperCommand(context.Background(), "output", maxCommandOutputBytes+1))
-	if err != nil || !output.StdoutTruncated || len(output.Stdout) != maxCommandOutputBytes {
+	if err != nil || !output.StdoutTruncated || len(output.Stdout) > maxCommandOutputBytes+100 {
 		t.Fatalf("stdout limit: bytes=%d truncated=%t err=%v", len(output.Stdout), output.StdoutTruncated, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

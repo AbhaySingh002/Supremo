@@ -72,10 +72,10 @@ func TestFullDetailShowsEverythingAndToggles(t *testing.T) {
 	u.think("**check** the `handlers` first")
 	u.event(api.EventToolCall, api.ToolCall{Tool: "grep", CallID: "g", Arguments: `{"pattern":"TODO","path":"internal"}`})
 	u.event(api.EventToolResult, api.ToolResult{ToolCallID: "g", ToolName: "grep", Content: "2 files match TODO\n\na.go:1\nb.go:9"})
-	u.want("chat", u.chat(), `✓ Search "TODO" in internal · 2 files`)
+	u.want("chat", u.chat(), `✓ Searched "TODO" in internal · 2 files`)
 	u.reject("chat", u.chat(), "b.go:9", "handlers")
 	u.key("ctrl+o")
-	u.want("full detail", u.view(), "check the", "handlers", "b.go:9", "full detail", "it will be queued")
+	u.want("full detail", u.view(), "check the", "handlers", "b.go:9", "full detail", "Tell Supremo something while it works")
 	u.reject("full detail", u.chat(), "**")
 	u.text("Found them.")
 	u.want("full detail", u.view(), "Found them.")
@@ -98,27 +98,27 @@ func TestToolRows(t *testing.T) {
 	}
 	for _, test := range []struct{ name, got, want string }{
 		{"path is workspace relative", row("read_file", `{"path":"/work/app/main.go","start_line":3,"end_line":9}`, "completed", "main.go\nlines 3-9 of 40\nhash: 1"), "✓ Read main.go:3-9 · lines 3-9 of 40"},
-		{"restored arguments", row("rename_file", `rename_file {"old_path":"a.go","new_path":"b.go"}`, "completed", ""), "✓ Rename a.go → b.go"},
-		{"multi-line command", row("execute_command", `{"command":"sh","args":["-c","one\ntwo"]}`, "completed", ""), "✓ Run one two"},
+		{"restored arguments", row("rename_file", `rename_file {"old_path":"a.go","new_path":"b.go"}`, "completed", ""), "✓ Renamed a.go → b.go"},
+		{"multi-line command", row("execute_command", `{"command":"sh","args":["-c","one\ntwo"]}`, "completed", ""), "✓ Ran one two"},
 		{"failure explains itself", row("read_file", `{"path":"nope"}`, "failed", "Error: no such file"), "✗ Read nope\n  ⎿ Error: no such file"},
-		{"exit status", row("execute_command", `{"command":"make"}`, "failed", `{"stdout":"boom","exit_code":2}`), "✗ Run make · exit 2\n  ⎿ boom"},
+		{"exit status", row("execute_command", `{"command":"make"}`, "failed", `{"stdout":"boom","exit_code":2}`), "✗ Ran make · exit 2\n  ⎿ boom"},
 	} {
 		if test.got != test.want {
 			t.Errorf("%s:\n got %q\nwant %q", test.name, test.got, test.want)
 		}
 	}
-	if got, want := row("execute_command", `{"command":"go test"}`, "completed", `{"stdout":"FAIL x","exit_code":1}`), "✗ Run go test · exit 1\n  ⎿ FAIL x"; got != want {
+	if got, want := row("execute_command", `{"command":"go test"}`, "completed", `{"stdout":"FAIL x","exit_code":1}`), "✗ Ran go test · exit 1\n  ⎿ FAIL x"; got != want {
 		t.Errorf("a command that exits with an error: got %q, want %q", got, want)
 	}
 	edit := row("replace_in_file", `{"path":"a.go"}`, "completed", `{"path":"a.go","bytes_written":9,"diff":"--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+new\n"}`)
-	u.want("edit row", edit, "✓ Edit a.go · +1 -1", "1 - old", "1 + new")
+	u.want("edit row", edit, "✓ Edited a.go · +1 -1", "1 - old", "1 + new")
 	u.reject("edit row", edit, "+++", "bytes written")
 	var noisy strings.Builder
 	for i := 0; i < 50; i++ {
 		fmt.Fprintf(&noisy, "out %d\n", i)
 	}
-	if quiet := row("execute_command", `{"command":"go"}`, "completed", noisy.String()); quiet != "✓ Run go" {
-		t.Errorf("a command that worked needs one line: %q", quiet)
+	if quiet := row("execute_command", `{"command":"go"}`, "completed", noisy.String()); quiet != "✓ Ran go\n  ⎿ out 49" {
+		t.Errorf("a command that worked shows only how it ended: %q", quiet)
 	}
 	run := row("execute_command", `{"command":"go"}`, "failed", noisy.String())
 	u.want("long output", run, "47 more lines", "out 49")
@@ -160,7 +160,7 @@ func TestApprovalReplacesTheComposerAndRestoresTheDraft(t *testing.T) {
 	u.key("my draft")
 	data, _ := json.Marshal(api.ApprovalRequestData{Tool: "execute_command", Arguments: json.RawMessage(`{"command":"rm","args":["-rf","tmp dir"]}`)})
 	u.event(api.EventInteractionRequest, api.InteractionEvent{InteractionID: "i1", RunID: "run", Kind: "approval", Data: data})
-	u.want("dialog", u.view(), "Permission required", "$ rm -rf 'tmp dir'", "Allow once", "Deny")
+	u.want("dialog", u.view(), "Run this command?", "$ rm -rf 'tmp dir'", "Allow once", "Deny")
 	u.reject("dialog", u.view(), "my draft")
 	// The user was typing when the dialog appeared: "y" must not approve.
 	u.key("y")

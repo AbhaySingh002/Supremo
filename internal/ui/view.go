@@ -44,7 +44,8 @@ func (m Model) screen() screenLayout {
 // modal reports whether the open dialog takes the whole screen. Questions
 // from a run do not: they are answered with the conversation in view.
 func (m Model) modal() bool {
-	return m.surface != surfaceNone && m.surface != surfaceApproval && m.surface != surfacePlanQuestion && m.surface != surfaceSideQuestion
+	return m.surface != surfaceNone && m.surface != surfaceApproval && m.surface != surfacePlanQuestion && m.surface != surfaceSideQuestion &&
+		m.surface != surfaceFind && m.surface != surfaceChanges
 }
 
 func (m Model) View() tea.View {
@@ -83,7 +84,7 @@ func (m Model) View() tea.View {
 		rows = m.besideSide(rows)
 	}
 	full := m
-	full.side.open = false
+	full.side.open, full.changes.open = false, false
 	rows = append(indent(screen.top, full.gutter()), rows...)
 	v.Content = strings.Join(rows, "\n")
 	if m.styles.Ascii {
@@ -133,7 +134,7 @@ func (m Model) windowTitle() string {
 	if m.active != nil {
 		title = m.styles.Glyph("✻", "*") + " " + title
 	}
-	if name := m.session.Name; name != "" && name != m.session.ID {
+	if name := m.chatTitle(); name != "" {
 		title += " · " + name
 	}
 	return title
@@ -232,10 +233,7 @@ func (m Model) activityView() string {
 			lines = append(lines, "  "+m.styles.Info.Render(m.styles.Glyph("◇", "o"))+" "+agent.Label+m.styles.Muted.Render(" · "+status))
 		}
 	}
-	for _, message := range m.queue {
-		first, _, _ := strings.Cut(message, "\n")
-		lines = append(lines, m.styles.Muted.Render("  "+m.styles.Glyph("↳", ">")+" queued: "+first))
-	}
+	lines = append(lines, m.waitingView()...)
 	for i := range lines {
 		lines[i] = ansi.Truncate(lines[i], m.textWidth(), "…")
 	}
@@ -280,6 +278,8 @@ func (m Model) dialogView() string {
 		if !m.sideBeside() {
 			return m.sideCard()
 		}
+	case surfaceFind:
+		return m.findView()
 	case surfaceKrypton:
 		return card(m.styles.Modal, m.styles.Error.Render("Remove Supremo state"),
 			components.Wrap("This deletes every saved chat and all Supremo data of this folder, then exits. Your project files stay as they are.", max(1, width-m.styles.Modal.GetHorizontalFrameSize())), m.overlayInput.View(), m.styles.Muted.Render("enter confirm · esc cancel"))
@@ -299,7 +299,7 @@ func (m Model) diffView() string {
 
 func (m Model) composerPrompt() string {
 	style := m.styles.Accent
-	if m.surface == surfaceSideQuestion {
+	if m.surface == surfaceSideQuestion || m.surface == surfaceChanges {
 		style = m.styles.Dim // the panel has the keyboard
 	}
 	prompt := style.Render(m.styles.Glyph("❯", ">"))
@@ -313,7 +313,10 @@ func (m Model) composerPromptWidth() int { return ansi.StringWidth(m.composerPro
 
 func (m Model) placeholder() string {
 	if m.active != nil && !m.planDraft {
-		return "Add a message, it will be queued"
+		if m.active.kind != taskAgent {
+			return "Write your next message"
+		}
+		return "Tell Supremo something while it works"
 	}
 	return m.input.Placeholder
 }

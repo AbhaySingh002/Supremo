@@ -12,7 +12,8 @@ import (
 
 // Looking around is worth one line, not one per look: a run of reads,
 // searches, and thoughts is folded into a single step that opens with a click.
-// Edits, commands, and anything the user typed always keep their own row.
+// Edits, commands, and anything the user typed always keep their own row,
+// except in the quiet view, where one line stands for all of Supremo's work.
 
 // foldable reports whether an entry may join a folded step.
 func (m Model) foldable(index int) bool {
@@ -23,10 +24,13 @@ func (m Model) foldable(index int) bool {
 	if entry.kind == entryThought {
 		return true
 	}
+	if m.feed.quiet && m.midway(index) {
+		return true
+	}
 	if entry.kind != entryTool {
 		return false
 	}
-	return exploring(entry.tool)
+	return exploring(entry.tool) || m.feed.quiet && entry.tool != "local_shell"
 }
 
 // step returns the range of entries drawn together with index.
@@ -60,6 +64,9 @@ func (m Model) stepDone(from, to int) bool {
 // stepHidden reports whether a step has nothing to say: a thought whose result
 // is the action right below it, or one too short to mention.
 func (m Model) stepHidden(from, to int) bool {
+	if kind := m.entries[from].kind; m.feed.quiet && !m.feed.expanded && (kind == entryWork || kind == entryTodos) {
+		return true // the folded step says it already
+	}
 	if !m.foldable(from) || to == len(m.entries) || m.entries[from].expanded {
 		return false
 	}
@@ -70,7 +77,7 @@ func (m Model) stepHidden(from, to int) bool {
 		}
 		spent += entry.duration
 	}
-	return m.entries[to].kind == entryTool || spent < time.Second
+	return m.entries[to].kind == entryTool || spent < time.Second || m.feed.quiet
 }
 
 // stepLines draws one step with the gap that separates it from what is above.
@@ -78,7 +85,7 @@ func (m Model) stepLines(from, to int) []feedLine {
 	if m.stepHidden(from, to) {
 		return nil
 	}
-	if !m.foldable(from) || to-from == 1 {
+	if !m.foldable(from) || to-from == 1 && !m.feed.quiet {
 		return m.entryLines(from)
 	}
 	var lines []feedLine
@@ -119,14 +126,21 @@ func (m Model) stepLines(from, to int) []feedLine {
 		}
 	}
 	for index := settled; index < to; index++ {
-		add(index, false, m.renderEntry(m.entries[index], false))
+		block := m.renderEntry(m.entries[index], false)
+		if m.feed.quiet {
+			if m.entries[index].kind != entryTool {
+				continue
+			}
+			block, _, _ = strings.Cut(block, "\n")
+		}
+		add(index, false, block)
 	}
 	return lines
 }
 
 func (m Model) onlyThoughts(from, to int) bool {
 	for _, entry := range m.entries[from:to] {
-		if entry.kind != entryThought {
+		if entry.kind == entryTool {
 			return false
 		}
 	}
@@ -152,7 +166,7 @@ func (m Model) foldedStep(from, to int) string {
 	counts, failed := map[toolFamily]int{}, 0
 	var spent time.Duration
 	var targets []string
-	seen := map[string]bool{}
+	seen, edited := map[string]bool{}, map[string]bool{}
 	only := -1
 	tools := 0
 	for index := from; index < to; index++ {
@@ -169,11 +183,15 @@ func (m Model) foldedStep(from, to int) string {
 		if entry.tool == "web_search" {
 			family = toolSearch
 		}
-		counts[family]++
 		if entry.toolStatus == "failed" {
 			failed++
 		}
-		if target := m.shortTarget(entry); target != "" && !seen[target] {
+		target := m.shortTarget(entry)
+		if family != toolWrite || !edited[target] { // a file edited twice is one file
+			counts[family]++
+		}
+		edited[target] = edited[target] || family == toolWrite
+		if target != "" && !seen[target] && family != toolCommand && family != toolOther && family != toolAgent {
 			seen[target] = true
 			targets = append(targets, target)
 		}
@@ -189,13 +207,18 @@ func (m Model) foldedStep(from, to int) string {
 		}
 		return m.styles.QuietAccent.Render(m.styles.Glyph("✻", "*")) + " " + m.styles.Faint.Render(label)
 	case 1:
-		return m.renderTool(m.entries[only], m.entries[from].opened)
+		row := m.renderTool(m.entries[only], m.entries[from].opened)
+		if m.feed.quiet && !m.entries[from].opened {
+			row, _, _ = strings.Cut(row, "\n")
+		}
+		return row
 	}
 	var did []string
 	for _, part := range []struct {
 		family     toolFamily
 		verb, unit string
-	}{{toolSearch, "searched", "time"}, {toolRead, "read", "file"}, {toolList, "listed", "folder"}, {toolGit, "checked git", "time"}, {toolWeb, "looked up", "page"}, {toolPage, "read the page", "time"}} {
+	}{{toolWrite, "edited", "file"}, {toolCreate, "created", "folder"}, {toolDelete, "deleted", "file"}, {toolRename, "renamed", "file"}, {toolCommand, "ran", "command"},
+		{toolAgent, "used subagents", "time"}, {toolOther, "used other tools", "time"}, {toolSearch, "searched", "time"}, {toolRead, "read", "file"}, {toolList, "listed", "folder"}, {toolGit, "checked git", "time"}, {toolWeb, "looked up", "page"}, {toolPage, "read the page", "time"}} {
 		if n := counts[part.family]; n == 1 && part.unit == "time" {
 			did = append(did, part.verb+" once")
 		} else if n > 0 {
@@ -215,11 +238,11 @@ func (m Model) foldedStep(from, to int) string {
 	if failed == tools {
 		marker = m.toolMarker("failed")
 	}
-	head := marker + " " + m.styles.Dim.Render(label)
 	tail := ""
 	if len(notes) > 0 {
 		tail = m.styles.Faint.Render(" · " + strings.Join(notes, " · "))
 	}
+	head := marker + " " + m.styles.Dim.Render(components.Truncate(label, max(8, m.textWidth()-components.Width(tail)-2)))
 	if room := m.textWidth() - components.Width(head) - components.Width(tail) - 3; room >= 12 && len(targets) > 0 {
 		head += m.styles.Faint.Render(" · " + components.Truncate(strings.Join(targets, ", "), min(room, 70)))
 	}

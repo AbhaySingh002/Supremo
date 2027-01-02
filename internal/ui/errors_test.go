@@ -83,10 +83,10 @@ func TestParseUserError(t *testing.T) {
 		},
 		{
 			name:            "repeated tool failure circuit breaker",
-			raw:             "turn aborted after 5 consecutive failed tool results",
-			wantTitle:       "Agent stopped: tools kept failing",
-			wantExplanation: "Several tool calls failed in a row without progress, so the run was stopped instead of looping.",
-			wantActionPart:  "Review the failed tool output above",
+			raw:             "stopped after 8 steps in a row that all failed. The last one: no such file",
+			wantTitle:       "Supremo stopped because nothing it tried worked",
+			wantExplanation: "The last problem: no such file",
+			wantActionPart:  "what to do differently",
 		},
 		{
 			name:            "truncates multi-line stack traces to single summary line",

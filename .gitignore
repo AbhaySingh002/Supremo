@@ -29,7 +29,6 @@ go.work.sum
 
 # Editor/IDE
 .idea/
-# .agents/
 skills-lock.json
 .vscode/
 
@@ -38,7 +37,6 @@ skills-lock.json
 # AGENTS.md
 .supremo
 .supremo-dev/
-.claude/
 .vscode
 
 # zcode
@@ -52,3 +50,7 @@ PROJECT_EXPLANATION.pdf
 
 # GoReleaser output
 /dist/
+
+# Coding agent files that stay on this machine
+.agents/
+.claude/

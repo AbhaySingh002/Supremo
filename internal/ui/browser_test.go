@@ -199,14 +199,14 @@ func TestAgentQuestionsAnswerToAClick(t *testing.T) {
 func TestBrowserStepsReadNaturally(t *testing.T) {
 	m := newUITest(t, 100, 30).m
 	for _, test := range []struct{ tool, arguments, output, want string }{
-		{"browser_open", `{"url":"https://example.com/"}`, "Navigated", "✓ Open https://example.com/"},
+		{"browser_open", `{"url":"https://example.com/"}`, "Navigated", "✓ Opened https://example.com/"},
 		{"browser_open", `{"url":"https://example.com/"}`, "Not opened: the user chose not to add a browser.", "· not opened"},
-		{"web_fetch", `{"url":"https://example.com/"}`, "Web content fetched", "✓ Fetch https://example.com/"},
+		{"web_fetch", `{"url":"https://example.com/"}`, "Web content fetched", "✓ Fetched https://example.com/"},
 		{"web_fetch", `{"url":"https://example.com/"}`, "Opened in Obscura: Navigated", "· with Obscura"},
 		{"web_fetch", `{"url":"https://example.com/"}`, "fetched. The page gave little text. If", "· little text"},
-		{"web_search", `{"query":"India news"}`, "Found", "✓ Search the web India news"},
+		{"web_search", `{"query":"India news"}`, "Found", "✓ Searched the web India news"},
 		{"browser_read", `{"show":"controls"}`, "Read", "✓ Read the open page"},
-		{"browser_act", `{"action":"click","ref":"e1-1","name":"Learn more","site":"example.com"}`, "Clicked", `✓ Click "Learn more" on example.com`},
+		{"browser_act", `{"action":"click","ref":"e1-1","name":"Learn more","site":"example.com"}`, "Clicked", `✓ Clicked "Learn more" on example.com`},
 		{"browser_act", `{"action":"fill","ref":"e1-1","name":"City","value":"Pune","site":"example.com"}`, "Filled", `✓ Fill Pune into "City" on example.com`},
 	} {
 		entry := transcriptEntry{kind: entryTool, tool: test.tool, arguments: test.arguments, toolStatus: "completed", summary: toolSummary(toolFamilyFor(test.tool), test.arguments, test.output)}

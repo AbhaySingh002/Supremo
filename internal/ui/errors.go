@@ -73,11 +73,12 @@ func parseUserError(raw string) userError {
 			Action:      "Start a fresh session with /session new, or switch to a high-context model.",
 		}
 
-	case strings.Contains(lower, "consecutive failed tool results"):
+	case strings.Contains(lower, "steps in a row that all failed"):
+		_, problem, _ := strings.Cut(text, "The last one: ")
 		return userError{
-			Title:       "Agent stopped: tools kept failing",
-			Explanation: "Several tool calls failed in a row without progress, so the run was stopped instead of looping.",
-			Action:      "Review the failed tool output above, adjust the request, and try again — /doctor can check system health.",
+			Title:       "Supremo stopped because nothing it tried worked",
+			Explanation: "The last problem: " + problem,
+			Action:      "Tell it what to do differently. Changes made so far stay.",
 		}
 
 	case strings.Contains(lower, "tool execution failed") || strings.Contains(lower, "permission denied") || strings.Contains(lower, "executable file not found"):

@@ -2,6 +2,7 @@ package providers
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -268,6 +269,21 @@ func (a *AssistantAssembler) Assemble() (*Completion, error) {
 func isCompleteJSON(raw []byte) bool {
 	var value any
 	return json.Unmarshal(raw, &value) == nil
+}
+
+// Answer returns a whole answer. It reads the stream when there is one: a
+// request without streaming stays silent until the answer is complete, and a
+// long one would run into the time limit for a response.
+func Answer(ctx context.Context, provider Provider, prompt *models.Prompt) (*Completion, error) {
+	streamer, ok := provider.(StreamProvider)
+	if !ok {
+		return provider.Chat(ctx, prompt)
+	}
+	assembler := NewAssistantAssembler(prompt.ActiveTools, nil)
+	if err := streamer.Stream(ctx, prompt, assembler.Feed); err != nil {
+		return nil, err
+	}
+	return assembler.Assemble()
 }
 
 // EmitCompletion makes a non-streaming provider completion travel through the

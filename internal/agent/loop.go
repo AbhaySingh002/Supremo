@@ -88,7 +88,7 @@ func (a *Agent) AnswerSideQuestion(ctx context.Context, sessionID, question stri
 	}
 	// shortcut: a chat too long for the model is refused by the provider;
 	// compact a copy here if that is common.
-	completion, err := a.provider.Chat(ctx, prompt)
+	completion, err := providers.Answer(ctx, a.provider, prompt)
 	if err != nil {
 		return "", err
 	}
@@ -115,12 +115,21 @@ func answeredMessages(messages []models.Message) []models.Message {
 	return messages
 }
 
-func (a *Agent) nameSession(session *Session, firstRequest string) error {
-	words := strings.Fields(firstRequest)
-	if len(words) > 6 {
-		words = words[:6]
+// titleFrom names a chat after its first request, cut between words.
+func titleFrom(request string) string {
+	title := ""
+	for i, word := range strings.Fields(request) {
+		if i > 0 && len([]rune(title))+len([]rune(word)) > 48 {
+			title += " …"
+			break
+		}
+		title += " " + word
 	}
-	title := cleanSessionTitle(strings.Join(words, " "))
+	return cleanSessionTitle(title)
+}
+
+func (a *Agent) nameSession(session *Session, firstRequest string) error {
+	title := titleFrom(firstRequest)
 	if title == "" {
 		title = session.Name
 	}

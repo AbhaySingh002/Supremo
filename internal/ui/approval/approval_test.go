@@ -19,7 +19,7 @@ func TestApprovalModelAllowDenyEditAuto(t *testing.T) {
 
 	// 1. View rendering
 	view := model.View(80, 20)
-	if !strings.Contains(view, "Permission required") || !strings.Contains(view, "Run shell command?") || !strings.Contains(view, "Allow once") || !strings.Contains(view, "Deny") {
+	if !strings.Contains(view, "Run this command?") || !strings.Contains(view, "Allow once") || !strings.Contains(view, "Deny") {
 		t.Fatalf("unexpected approval view:\n%s", view)
 	}
 

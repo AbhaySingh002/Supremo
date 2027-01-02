@@ -68,6 +68,14 @@ var toolVerbs = map[toolFamily]string{
 	toolCreate: "Create", toolDelete: "Delete", toolRename: "Rename", toolGit: "Git", toolWeb: "Fetch", toolAgent: "Agent",
 }
 
+// pastVerbs is how a call reads once it is done. Verbs that stay the same are
+// left out.
+var pastVerbs = map[string]string{
+	"Run": "Ran", "Edit": "Edited", "Search": "Searched", "Search the web": "Searched the web", "List": "Listed",
+	"Create": "Created", "Delete": "Deleted", "Rename": "Renamed", "Fetch": "Fetched", "Open": "Opened",
+	"Click": "Clicked", "Type": "Typed",
+}
+
 // verbFor names what a call does.
 func verbFor(tool string, args toolArgs) string {
 	switch tool {
@@ -223,7 +231,8 @@ func (m Model) toolMarker(status string) string {
 }
 
 // Output previews under a compact tool row. A command the user typed shows
-// far more than one the agent ran; ctrl+o shows everything.
+// far more than one the agent ran, which shows how it ended; ctrl+o shows
+// everything.
 const (
 	previewLines      = 3
 	diffPreviewLines  = 12
@@ -243,7 +252,7 @@ func (m Model) toolShade(tool string) shade {
 	case exploring(tool):
 		return shade{head: st.Dim, text: st.Dim, note: st.Faint, output: st.Faint}
 	}
-	return shade{head: st.Muted, text: st.Muted, note: st.Dim, output: st.Faint}
+	return shade{head: st.Title, text: st.Muted, note: st.Dim, output: st.Faint}
 }
 
 // exploring reports whether a tool only looks at things.
@@ -276,6 +285,9 @@ func (m Model) renderTool(entry transcriptEntry, expanded bool) string {
 	output, exitCode := entry.details, ""
 	if family == toolCommand {
 		output, exitCode = splitExitStatus(output)
+	}
+	if past := pastVerbs[verb]; past != "" && (entry.toolStatus == "completed" || exitCode != "") {
+		verb = past
 	}
 	var notes []string
 	if entry.summary != "" {
@@ -313,7 +325,12 @@ func (m Model) renderTool(entry transcriptEntry, expanded bool) string {
 		head = components.Hang(head, renderLines(tone.text, components.Wrap(target+note, max(1, width-components.Width(head)))))
 	} else {
 		room := max(8, width-components.Width(head)-components.Width(note))
-		head += tone.text.Render(components.Truncate(target, room)) + tone.note.Render(note)
+		drawn := tone.note.Render(note)
+		if added, removed := countDiff(output); family == toolWrite && added+removed > 0 {
+			rest := strings.TrimPrefix(note, " · "+entry.summary)
+			drawn = tone.note.Render(" · ") + m.diffCount(added, removed) + tone.note.Render(rest)
+		}
+		head += tone.text.Render(components.Truncate(target, room)) + drawn
 	}
 	body := m.toolPreview(entry, family, output, expanded)
 	if body == "" {
@@ -330,6 +347,7 @@ func (m Model) toolPreview(entry transcriptEntry, family toolFamily, output stri
 		}
 		return ""
 	}
+	filename := parseToolArgs(entry.arguments).first("path")
 	limit, keepTail := 0, false
 	failed := entry.toolStatus == "failed"
 	switch {
@@ -341,11 +359,16 @@ func (m Model) toolPreview(entry transcriptEntry, family toolFamily, output stri
 		limit, keepTail = previewLines, true
 	case failed:
 		limit = previewLines
+	case family == toolCommand:
+		last := output[strings.LastIndex(output, "\n")+1:]
+		return m.toolShade(entry.tool).output.Render(components.Truncate(strings.TrimSpace(last), max(1, m.textWidth()-4)))
+	case family == toolWrite && m.changesShown():
+		return "" // the panel beside the chat shows it
 	case family == toolWrite:
-		return m.renderDiff(output, m.textWidth()-4, diffPreviewLines)
+		return m.renderDiff(output, filename, m.textWidth()-4, diffPreviewLines)
 	}
 	if expanded && family == toolWrite && !failed {
-		if diff := m.renderDiff(output, m.textWidth()-4, 0); diff != "" {
+		if diff := m.renderDiff(output, filename, m.textWidth()-4, 0); diff != "" {
 			return diff
 		}
 	}

@@ -27,6 +27,7 @@ type feedPane struct {
 	top       int        // first visible line while reading
 	reading   bool       // the reader scrolled away from the newest line
 	expanded  bool       // ctrl+o: show everything the rows leave out
+	quiet     bool       // /quiet: one line for all the work between a question and its answer
 	selection *textSelection
 }
 
@@ -220,20 +221,22 @@ func (m Model) feedView(height int) []string {
 	return rows
 }
 
-// redrawLast takes back the newest rendered entry, so the next refresh draws
-// it again in full.
+// redrawLast takes back the newest rendered entry, and the step it has become
+// part of, so the next refresh draws them again in full.
 func (m *Model) redrawLast(index int) {
 	f := &m.feed
-	for len(f.lines) > 0 && f.lines[len(f.lines)-1].entry == index {
+	from, _ := m.step(index)
+	for len(f.lines) > 0 && f.lines[len(f.lines)-1].entry >= from {
 		f.lines = f.lines[:len(f.lines)-1]
 	}
 	m.entries[index].flushed = 0
-	f.next = min(f.next, index)
+	f.next, f.first = min(f.next, from), min(f.first, from)
 }
 
 // replaceTranscript shows another conversation.
 func (m *Model) replaceTranscript(entries []transcriptEntry) {
 	m.entries, m.settled = entries, 0
+	m.redrawChanges()
 	m.feed.reading = false
 	m.resetFeed()
 }

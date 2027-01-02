@@ -64,11 +64,7 @@ func (p *OpenAIResponsesProvider) request(prompt *models.Prompt) responsesReques
 
 // Chat reads the same stream to its end.
 func (p *OpenAIResponsesProvider) Chat(ctx context.Context, prompt *models.Prompt) (*Completion, error) {
-	assembler := NewAssistantAssembler(prompt.ActiveTools, nil)
-	if err := p.Stream(ctx, prompt, assembler.Feed); err != nil {
-		return nil, err
-	}
-	return assembler.Assemble()
+	return Answer(ctx, p, prompt)
 }
 
 type responsesError struct {

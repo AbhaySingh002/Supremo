@@ -35,7 +35,7 @@ func TestLookingAroundTakesOneLine(t *testing.T) {
 		t.Fatalf("chat:\n%s\n\nwant:\n%s", got, want)
 	}
 	u.key("ctrl+o")
-	if n := strings.Count(u.chat(), "✓ Search "); n != 7 {
+	if n := strings.Count(u.chat(), "✓ Searched "); n != 7 {
 		t.Fatalf("full detail shows %d of 7 searches:\n%s", n, u.chat())
 	}
 }
@@ -66,7 +66,7 @@ func TestStepsLookTheSameHoweverTheyAreDrawn(t *testing.T) {
 	if redrawn := u.chat(); redrawn != live {
 		t.Fatalf("live:\n%s\n\nredrawn:\n%s", live, redrawn)
 	}
-	u.want("one turn", live, "❯ question 07\n\n✓ Searched once, read 1 file · a.go, \"x\"\n✓ Run go test ./...\n✓ Read 2 files · d.go, e.go\n\n● answer 07")
+	u.want("one turn", live, "❯ question 07\n\n✓ Searched once, read 1 file · a.go, \"x\"\n✓ Ran go test ./...\n  ⎿ ok\n✓ Read 2 files · d.go, e.go\n\n● answer 07")
 }
 
 func TestCommandsLoseTheirPlumbing(t *testing.T) {
@@ -145,4 +145,87 @@ func TestWorkIsQuieterThanAnswers(t *testing.T) {
 	if u.styledRow("Fixed the handler.") != answer {
 		t.Fatal("the answer went quiet when the user ran a command")
 	}
+}
+
+func TestFinishedWorkIsSummedUp(t *testing.T) {
+	u := newUITest(t, 120, 40)
+	u.m.workspaceInfo = workspaceState{branch: "main", ready: true}
+	run := func(steps func()) string {
+		u.m.appendEntry(entryUser, "do it")
+		before := len(u.chat())
+		u.startRun()
+		steps()
+		u.event(api.EventAssistantMessage, api.CompletedMessage{Content: "Done."})
+		u.event(api.EventRunEnd, api.Run{RunID: "run", Status: "completed"})
+		return u.chat()[before:]
+	}
+	edit := `{"path":"a.go","diff":"@@ -1 +1 @@\n-old\n+new"}`
+	u.want("work", run(func() {
+		u.look("a", "replace_in_file", `{"path":"a.go"}`, edit)
+		u.look("b", "replace_in_file", `{"path":"a.go"}`, edit)
+		u.look("c", "execute_command", `{"command":"go test ./..."}`, `{"stdout":"building\nok 15 tests\n","exit_code":0}`)
+	}), "✓ Ran go test ./...\n  ⎿ ok 15 tests", "· Worked for", "edited 1 file (+2 -2) · ran 1 command · /diff to review")
+	u.reject("plain answer", run(func() { u.look("d", "read_file", `{"path":"a.go"}`, "a.go") }), "Worked for")
+}
+
+func TestQuietViewKeepsQuestionsAndAnswers(t *testing.T) {
+	u := newUITest(t, 100, 30)
+	u.command("/quiet")
+	u.want("status", u.view(), "/quiet to leave")
+	for turn := range 12 {
+		u.m.appendEntry(entryUser, fmt.Sprintf("question %02d", turn))
+		u.startRun()
+		u.look("a", "read_file", `{"path":"a.go"}`, "a.go")
+		u.text("I see the problem.")
+		u.event(api.EventAssistantMessage, api.CompletedMessage{Content: "I see the problem."})
+		u.edit("b", "a.go", "old", "new")
+		u.edit("c", "a.go", "new", "newer")
+		u.look("d", "execute_command", `{"command":"go test ./..."}`, `{"stdout":"ok","exit_code":0}`)
+		u.text("Fixed.")
+		u.event(api.EventAssistantMessage, api.CompletedMessage{Content: "Fixed."})
+		u.event(api.EventRunEnd, api.Run{RunID: "run", Status: "completed"})
+	}
+	u.m.scrollToOldest()
+	live := u.chat()
+	u.want("one turn", live, "❯ question 07\n\n✓ Edited 1 file, ran 1 command, read 1 file · a.go\n\n● Fixed.\n\n❯ question 08")
+	u.reject("quiet", live, "I see the problem", "Worked for", "+1 -1")
+	u.m.resetFeed()
+	u.send(nil)
+	u.m.scrollToOldest()
+	if redrawn := u.chat(); redrawn != live {
+		t.Fatalf("live:\n%s\n\nredrawn:\n%s", live, redrawn)
+	}
+	u.click("Edited 1 file")
+	u.want("opened", u.chat(), "I see the problem.", "✓ Edited a.go · +1 -1", "✓ Ran go test ./...")
+	u.click("Edited 1 file, ran")
+	if u.chat() != live {
+		t.Fatalf("closing the step changed the chat:\n%s", u.chat())
+	}
+	u.command("/quiet")
+	u.want("left", u.chat(), "I see the problem.", "· Worked for")
+}
+
+func TestQuietViewWhileWorking(t *testing.T) {
+	u := newUITest(t, 100, 30)
+	u.command("/quiet")
+	u.m.appendEntry(entryUser, "fix it")
+	u.startRun()
+	u.edit("a", "a.go", "old", "new")
+	u.want("one edit", u.chat(), "✓ Edited a.go · +1 -1")
+	u.reject("one edit", u.chat(), "1 - old")
+	u.text("Now the tests.")
+	u.event(api.EventAssistantMessage, api.CompletedMessage{Content: "Now the tests."})
+	u.think("hmm")
+	u.event(api.EventToolCall, api.ToolCall{Tool: "execute_command", CallID: "x", Arguments: `{"command":"make"}`})
+	u.reject("running", u.chat(), "Now the tests.", "hmm", "Thought")
+	u.want("running", u.chat(), "✓ Edited a.go · +1 -1\n", "Run make")
+	u.event(api.EventToolResult, api.ToolResult{ToolCallID: "x", ToolName: "execute_command", Content: `{"exit_code":0}`})
+	for _, tool := range []string{"subagent", "some_new_tool", "create_directory", "delete_file", "rename_file"} {
+		u.look(tool, tool, `{"path":"p"}`, "ok") // every kind of work has a name in the summary
+	}
+	u.event(api.EventToolCall, api.ToolCall{Tool: "delete_file", CallID: "y", Arguments: `{"path":"q"}`})
+	u.event(api.EventToolResult, api.ToolResult{ToolCallID: "y", ToolName: "delete_file", Content: "Error: no", IsError: true})
+	u.want("a long line keeps the failure", u.chat(), "… · 1 failed")
+	u.send(sizeMsg(170, 30))
+	u.want("all kinds", u.chat(), "created 1 folder, deleted 2 files, renamed 1 file", "used subagents once, used other tools once")
 }

@@ -8,6 +8,7 @@ import (
 	"charm.land/glamour/v2"
 	"charm.land/glamour/v2/ansi"
 	glamourstyles "charm.land/glamour/v2/styles"
+	"charm.land/lipgloss/v2"
 	"github.com/doug/termtex"
 
 	"github.com/AbhaySingh002/supremo/internal/ui/components"
@@ -43,6 +44,7 @@ func CachedGlamourRenderer(width, wordWrap int) (*glamour.TermRenderer, error) {
 	renderer, err := glamour.NewTermRenderer(
 		glamour.WithStyles(supremoMarkdownStyle()),
 		glamour.WithWordWrap(wordWrap),
+		glamour.WithChromaFormatter("terminal16m"), // Bubble Tea reduces it to what the terminal can show
 	)
 	if err != nil {
 		return nil, err
@@ -69,7 +71,7 @@ func supremoMarkdownStyle() ansi.StyleConfig {
 	h5Color := tone("#A8532B", "#F0A986")
 	h6Color := tone("#5B6270", "#94A3B8")
 	codeColor := tone("#A34E12", "#E29A61")
-	hrColor, tableBorder := tone("#B4BAC4", "#334155"), tone("#B4BAC4", "#334155")
+	hrColor := tone("#B4BAC4", "#5A6475")
 	bulletColor, linkCol, quoteBarColor := h2Color, h2Color, h1Color
 
 	bold := true
@@ -137,10 +139,8 @@ func supremoMarkdownStyle() ansi.StyleConfig {
 
 	// Code blocks with syntax highlighting
 	style.CodeBlock.Margin = &margin
-	style.CodeBlock.Theme = "nord"
-	if theme.Light() {
-		style.CodeBlock.Theme = "github"
-	}
+	style.CodeBlock.Theme = codeTheme()
+	style.CodeBlock.Chroma = nil // the base style's own colours would win over the theme
 
 	// Horizontal Rule: subtle smooth line
 	style.HorizontalRule.Color = &hrColor
@@ -161,11 +161,12 @@ func supremoMarkdownStyle() ansi.StyleConfig {
 	style.LinkText.Color = &linkCol
 	style.LinkText.Bold = &bold
 
-	// Table borders
-	style.Table.Color = &tableBorder
-	style.Table.CenterSeparator = func() *string { s := "┼"; return &s }()
-	style.Table.ColumnSeparator = func() *string { s := "│"; return &s }()
-	style.Table.RowSeparator = func() *string { s := "─"; return &s }()
+	// Tables: this colour is the cells' text, not the borders, so it stays the
+	// terminal's own.
+	style.Table.Color = nil
+	quiet := lipgloss.NewStyle().Foreground(lipgloss.Color(hrColor))
+	line := func(symbol string) *string { symbol = quiet.Render(symbol); return &symbol }
+	style.Table.CenterSeparator, style.Table.ColumnSeparator, style.Table.RowSeparator = line("┼"), line("│"), line("─")
 
 	return style
 }

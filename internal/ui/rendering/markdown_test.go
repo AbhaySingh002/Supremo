@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/AbhaySingh002/supremo/internal/ui/rendering"
+	"github.com/AbhaySingh002/supremo/internal/ui/theme"
 )
 
 func TestGlamourRendererCacheReuse(t *testing.T) {
@@ -172,5 +173,29 @@ func TestRenderMarkdownModernElements(t *testing.T) {
 	// Check blockquote prefix (blockquotes preserve quotation bar)
 	if !strings.Contains(plain, "▌ Important note") {
 		t.Fatalf("expected blockquote prefix, got:\n%s", plain)
+	}
+}
+
+func TestTableTextUsesTheTerminalColour(t *testing.T) {
+	rendered, err := rendering.RenderMarkdownContent("| Name | Use |\n|---|---|\n| alpha | first |\n", 60, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(rendered, "\n") {
+		if strings.Contains(line, "alpha") && !strings.HasPrefix(line, " alpha  ") {
+			t.Fatalf("table text has a colour of its own: %q", line)
+		}
+	}
+}
+
+func TestCodeBlocksUseTheReadableTheme(t *testing.T) {
+	defer func() { theme.SetLight(false); rendering.ClearGlamourCache() }()
+	for light, keyword := range map[bool]string{false: "38;2;255;123;114", true: "38;2;207;34;46"} {
+		theme.SetLight(light)
+		rendering.ClearGlamourCache()
+		rendered, err := rendering.RenderMarkdownContent("```go\nfunc f() {}\n```", 60, 60)
+		if err != nil || !strings.Contains(rendered, keyword) {
+			t.Errorf("light=%t: the keyword is not in the theme's colour: %q %v", light, rendered, err)
+		}
 	}
 }

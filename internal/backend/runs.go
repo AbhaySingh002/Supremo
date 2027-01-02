@@ -276,6 +276,25 @@ func (s *Service) firstPendingRun(ctx context.Context, sessionID string) (sessio
 	return sessionlog.RunQueuedPayload{}, false, nil
 }
 
+// SteerRun hands a message to a run that is at work. Nothing is stored until
+// the run reads it: the sender keeps the message until the chat shows it.
+func (s *Service) SteerRun(_ context.Context, request api.SteerRunRequest) (api.SteerResult, error) {
+	if err := s.ready(); err != nil {
+		return api.SteerResult{}, apiError(api.CodeBusy, err.Error(), true)
+	}
+	message := strings.TrimSpace(request.Message)
+	if request.SessionID == "" || request.RunID == "" || message == "" {
+		return api.SteerResult{}, apiError(api.CodeInvalidArgument, "session_id, run_id, and message are required", false)
+	}
+	// The next run cannot start meanwhile, so it cannot get this one's message.
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
+	s.mu.Lock()
+	running := s.active[request.SessionID].runID == request.RunID
+	s.mu.Unlock()
+	return api.SteerResult{Accepted: running && s.runtimes.SteerSession(request.SessionID, message, request.Withdraw)}, nil
+}
+
 func (s *Service) CancelRun(ctx context.Context, request api.CancelRunRequest) (api.Run, error) {
 	if err := s.ready(); err != nil {
 		return api.Run{}, apiError(api.CodeBusy, err.Error(), true)
