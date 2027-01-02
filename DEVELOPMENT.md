@@ -72,22 +72,17 @@ Fill the table from `.supremo-dev/logs/supremo-debug.log` after a real run.
 
 ## Release
 
-The release tag and `VERSION` must match. Once CI has passed on `main`, push the tag, and push `main` only after the release is published:
+Change `VERSION` and push it to `main`; GitHub does the rest in one run:
 
 ```sh
 git pull --ff-only origin main
 printf 'vX.Y.Z\n' > VERSION
 git add VERSION
 git commit -m "chore(release): vX.Y.Z"
-git tag -a vX.Y.Z -m vX.Y.Z
-git push origin vX.Y.Z
-gh run watch          # pick the Release run and wait for it to succeed
 git push origin main
 ```
 
-The order matters: installers read the newest version from `VERSION` on `main`, so it must not name a release whose files do not exist yet.
-
-Pushing the tag starts the GitHub release workflow. It runs the whole CI workflow first and publishes only if that passes; it does not write a follow-up commit.
+The CI workflow tests the commit. If `VERSION` names a version without a published release, the `release` job of the same run then tags the commit, builds the archives, and publishes them. Otherwise that job is skipped. When a test fails, nothing is released: push a fix. When only the release job fails, run it again from the Actions page.
 
 [GoReleaser](https://goreleaser.com) does the build, configured in `.goreleaser.yaml`. To check a change to it without publishing anything:
 
@@ -96,7 +91,7 @@ goreleaser check
 goreleaser release --snapshot --clean   # writes the archives to dist/
 ```
 
-Installers read the latest tag from the raw `VERSION` file in `main`, then download the matching release asset and `checksums.txt`. The release workflow publishes Linux and macOS archives for amd64 and arm64, plus Windows ZIPs for amd64 and arm64.
+Installers and `supremo update` use the newest published GitHub release, then download the matching release asset and `checksums.txt`. The release workflow publishes Linux and macOS archives for amd64 and arm64, plus Windows ZIPs for amd64 and arm64.
 
 After the first tagged release, smoke test installers:
 

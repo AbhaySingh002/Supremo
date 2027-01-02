@@ -83,9 +83,14 @@ info "Detected platform: $os / $arch"
 
 # 2. Version Resolution
 info "Resolving latest version..."
-VERSION_URL="https://raw.githubusercontent.com/$OWNER/$REPO/main/VERSION"
-VERSION=$(curl -fsSL --connect-timeout 10 "$VERSION_URL" | tr -d '\r\n') || fail "Failed to fetch VERSION from $VERSION_URL"
-[ -n "$VERSION" ] || fail "Resolved version is empty"
+# GitHub redirects this to the newest release whose files are published.
+LATEST_URL="https://github.com/$OWNER/$REPO/releases/latest"
+VERSION=$(curl -fsSLI --connect-timeout 10 -o /dev/null -w '%{url_effective}' "$LATEST_URL") || fail "Failed to reach $LATEST_URL"
+VERSION=${VERSION##*/}
+case "$VERSION" in
+  v[0-9]*) ;;
+  *) fail "No published release found at $LATEST_URL" ;;
+esac
 
 info "Latest version: $VERSION"
 
@@ -107,12 +112,12 @@ download_with_progress() {
   step "Downloading $label..."
 
   # Get Content-Length if available
-  total_bytes=$(curl -sLI "$url" | awk -F': ' 'tolower($1)=="content-length"{val=$2} END{print val}' | tr -d '\r\n')
+  total_bytes=$(curl -sLI -m 5 "$url" | awk -F': ' 'tolower($1)=="content-length"{val=$2} END{print val}' | tr -d '\r\n')
   case "$total_bytes" in
     ''|*[!0-9]*) total_bytes=0 ;;
   esac
 
-  curl -fsSL --connect-timeout 15 "$url" -o "$dest" &
+  curl -fsSL --connect-timeout 15 --speed-limit 1000 --speed-time 30 "$url" -o "$dest" &
   curl_pid=$!
 
   bar_width=24

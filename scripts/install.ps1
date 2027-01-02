@@ -126,9 +126,13 @@ Info "Detected platform: windows / $arch"
 
 # 2. Version Resolution
 Info "Resolving latest version..."
-$version = (Invoke-RestMethod "https://raw.githubusercontent.com/$owner/$repo/main/VERSION" -TimeoutSec 10).Trim()
-if ([string]::IsNullOrWhiteSpace($version)) {
-  Fail "Resolved version is empty."
+# GitHub redirects this to the newest release whose files are published.
+$latest = (Invoke-WebRequest "https://github.com/$owner/$repo/releases/latest" -UseBasicParsing -TimeoutSec 10).BaseResponse
+# Windows PowerShell and PowerShell 7 name the final address differently.
+$address = if ($latest.ResponseUri) { $latest.ResponseUri } else { $latest.RequestMessage.RequestUri }
+$version = $address.Segments[-1]
+if ($version -notmatch '^v\d') {
+  Fail "No published release found at $address"
 }
 
 Info "Latest version: $version"

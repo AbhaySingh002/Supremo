@@ -2,16 +2,17 @@ name: CI
 
 on:
   push:
-    branches: ["**"] # a version tag is tested by release.yml, which calls this file
+    branches: ["**"]
   pull_request:
-  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
-  verify:
+  test:
     runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.version.outputs.release }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -33,3 +34,47 @@ jobs:
         run: GOOS=darwin GOARCH=arm64 go build ./cmd/supremo
       - name: Cross-compile Windows
         run: GOOS=windows GOARCH=amd64 go build ./cmd/supremo
+      # A push to main whose VERSION has no published release is a release.
+      - name: Look for a new version
+        id: version
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cat VERSION)
+          echo "$version" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || { echo "VERSION must look like v1.2.3, not '$version'" >&2; exit 1; }
+          if [ "$(gh release view "$version" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+            echo "$version is already published"
+          else
+            echo "release=$version" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    needs: test
+    if: needs.test.outputs.release != ''
+    runs-on: ubuntu-latest
+    concurrency: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Tag ${{ needs.test.outputs.release }}
+        env:
+          VERSION: ${{ needs.test.outputs.release }}
+        run: |
+          # The tag exists already when an earlier attempt failed after this step.
+          git rev-parse -q --verify "refs/tags/$VERSION" || git tag "$VERSION"
+          [ "$(git rev-parse "$VERSION^{commit}")" = "$(git rev-parse HEAD)" ] || { echo "$VERSION already names another commit" >&2; exit 1; }
+          git push origin "refs/tags/$VERSION"
+      - name: Build and publish
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
