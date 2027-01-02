@@ -16,6 +16,8 @@ make test
 make precommit
 ```
 
+Committing runs only quick checks (`make fmt lint`). CI runs the race tests, the debug build, and the macOS and Windows builds on every push; run `make precommit` to do the tests locally first.
+
 ---
 
 ## Development Logging System
@@ -70,18 +72,22 @@ Fill the table from `.supremo-dev/logs/supremo-debug.log` after a real run.
 
 ## Release
 
-The release tag and `VERSION` must match. Prepare both on `main` before pushing the tag:
+The release tag and `VERSION` must match. Once CI has passed on `main`, push the tag, and push `main` only after the release is published:
 
 ```sh
 git pull --ff-only origin main
 printf 'vX.Y.Z\n' > VERSION
-git add .
-git commit -m "what Fixed.  Not the version release name ."
-git tag -a vX.Y.Z
-git push origin main --follow-tags
+git add VERSION
+git commit -m "chore(release): vX.Y.Z"
+git tag -a vX.Y.Z -m vX.Y.Z
+git push origin vX.Y.Z
+gh run watch          # pick the Release run and wait for it to succeed
+git push origin main
 ```
 
-Pushing the tag starts the GitHub release workflow. It builds the archives and publishes the release; it does not write a follow-up commit.
+The order matters: installers read the newest version from `VERSION` on `main`, so it must not name a release whose files do not exist yet.
+
+Pushing the tag starts the GitHub release workflow. It runs the whole CI workflow first and publishes only if that passes; it does not write a follow-up commit.
 
 [GoReleaser](https://goreleaser.com) does the build, configured in `.goreleaser.yaml`. To check a change to it without publishing anything:
 
