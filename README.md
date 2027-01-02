@@ -18,7 +18,12 @@
 </p>
 
 <p align="center">
-  <a href="docs/media/supremo.mp4"><img src="docs/media/supremo.webp" alt="Supremo finds a rounding bug, shows the change beside the chat, asks to run the tests, and reports that they pass" width="100%"></a>
+  <a href="docs/media/supremo.mp4">
+    <picture>
+      <source type="image/avif" srcset="docs/media/supremo.avif">
+      <img src="docs/media/supremo.webp" alt="Supremo finds a rounding bug, shows the change beside the chat, asks to run the tests, and reports that they pass" width="100%">
+    </picture>
+  </a>
 </p>
 
 
