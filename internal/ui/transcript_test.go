@@ -111,7 +111,7 @@ func TestToolRows(t *testing.T) {
 		t.Errorf("a command that exits with an error: got %q, want %q", got, want)
 	}
 	edit := row("replace_in_file", `{"path":"a.go"}`, "completed", `{"path":"a.go","bytes_written":9,"diff":"--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+new\n"}`)
-	u.want("edit row", edit, "-old", "+new")
+	u.want("edit row", edit, "✓ Edit a.go · +1 -1", "1 - old", "1 + new")
 	u.reject("edit row", edit, "+++", "bytes written")
 	var noisy strings.Builder
 	for i := 0; i < 50; i++ {
@@ -137,7 +137,7 @@ func TestShellCommandShowsItsOutput(t *testing.T) {
 	u := newUITest(t, 90, 30)
 	u.m.startShell("ls")
 	u.send(terminal.ShellResultMsg{ID: u.m.active.id, Command: "ls", Output: hostexec.Output{Stdout: []byte("\x1b[34mdir\x1b[0m\tfile\n"), Stderr: []byte("warned\n")}})
-	u.want("chat", u.chat(), "✓ Run ls\n  ⎿ dir    file\n    warned")
+	u.want("chat", u.chat(), "✓ ! ls\n  ⎿ dir    file\n    warned")
 	if u.m.active != nil {
 		t.Fatal("shell task did not finish")
 	}

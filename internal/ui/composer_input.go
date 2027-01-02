@@ -354,6 +354,12 @@ func (m Model) renderComposerRow(projection composer.MentionProjection, start, e
 			continue
 		}
 
+		if start == 0 && i == 0 && runes[0] == '!' { // a shell command
+			out.WriteString(m.styles.Shell.Render("!"))
+			i++
+			continue
+		}
+
 		// 3. Inline code `...`
 		if runes[i] == '`' {
 			j := i + 1

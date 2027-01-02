@@ -71,6 +71,8 @@ var toolVerbs = map[toolFamily]string{
 // verbFor names what a call does.
 func verbFor(tool string, args toolArgs) string {
 	switch tool {
+	case "local_shell":
+		return "!"
 	case "web_search":
 		return "Search the web"
 	case "browser_open": // chats saved by v2.2.0
@@ -237,7 +239,7 @@ func (m Model) toolShade(tool string) shade {
 	st := m.styles
 	switch {
 	case tool == "local_shell": // typed by the user
-		return shade{head: st.Title, text: st.Text, note: st.Muted, output: st.Muted}
+		return shade{head: st.Shell, text: st.Text, note: st.Muted, output: st.Muted}
 	case exploring(tool):
 		return shade{head: st.Dim, text: st.Dim, note: st.Faint, output: st.Faint}
 	}
@@ -340,8 +342,11 @@ func (m Model) toolPreview(entry transcriptEntry, family toolFamily, output stri
 	case failed:
 		limit = previewLines
 	case family == toolWrite:
-		if output = diffHunks(output); output != "" {
-			limit = diffPreviewLines
+		return m.renderDiff(output, m.textWidth()-4, diffPreviewLines)
+	}
+	if expanded && family == toolWrite && !failed {
+		if diff := m.renderDiff(output, m.textWidth()-4, 0); diff != "" {
+			return diff
 		}
 	}
 	if limit == 0 || output == "" {
@@ -362,15 +367,8 @@ func (m Model) toolPreview(entry transcriptEntry, family toolFamily, output stri
 		base = m.styles.Muted // the reason matters more than the rest
 	}
 	for i, line := range lines {
-		style := base
-		switch {
-		case family == toolWrite && strings.HasPrefix(line, "+"):
-			style = m.styles.QuietAdded
-		case family == toolWrite && strings.HasPrefix(line, "-"):
-			style = m.styles.QuietRemoved
-		}
 		if line != "" {
-			lines[i] = style.Render(line)
+			lines[i] = base.Render(line)
 		}
 	}
 	if hidden > 0 {
@@ -382,23 +380,6 @@ func (m Model) toolPreview(entry transcriptEntry, family toolFamily, output stri
 		}
 	}
 	return strings.Join(lines, "\n")
-}
-
-// diffHunks returns the changed lines of a unified diff inside details.
-func diffHunks(details string) string {
-	var out []string
-	inHunk := false
-	for _, line := range strings.Split(details, "\n") {
-		switch {
-		case strings.HasPrefix(line, "@@"):
-			inHunk = true
-		case strings.HasPrefix(line, "--- "), strings.HasPrefix(line, "+++ "), strings.HasPrefix(line, "diff "):
-			inHunk = inHunk && !strings.HasPrefix(line, "diff ")
-		case inHunk && line != "" && strings.ContainsRune("+- ", rune(line[0])):
-			out = append(out, line)
-		}
-	}
-	return strings.Join(out, "\n")
 }
 
 func splitExitStatus(output string) (string, string) {
@@ -446,6 +427,9 @@ func finishTool(entry *transcriptEntry, status, output string) {
 		}
 	}
 	entry.summary = toolSummary(toolFamilyFor(entry.tool), entry.arguments, output)
+	if added, removed := countDiff(entry.details); toolFamilyFor(entry.tool) == toolWrite && added+removed > 0 {
+		entry.summary = fmt.Sprintf("+%d -%d", added, removed)
+	}
 }
 
 var oneOfMany = regexp.MustCompile(`\b1 (?:matches|files)\b`)

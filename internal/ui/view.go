@@ -150,6 +150,8 @@ const composerInset = 2
 func (m Model) composerBox() string {
 	style := m.styles.Composer
 	switch {
+	case strings.HasPrefix(strings.TrimSpace(m.input.Value()), "!"):
+		style = style.BorderForeground(m.styles.Shell.GetForeground())
 	case m.planDraft || m.session.PlanModeActive():
 		style = style.BorderForeground(m.styles.Accent.GetForeground())
 	case m.session.ApprovalMode == "superman":

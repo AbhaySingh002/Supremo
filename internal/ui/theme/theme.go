@@ -22,11 +22,16 @@ type Theme struct {
 	QuietAdded     color.Color
 	QuietRemoved   color.Color
 	QuietAccent    color.Color
+	AddedLine      color.Color // tint behind a changed line of a diff
+	RemovedLine    color.Color
+	AddedWord      color.Color // stronger tint behind the words that changed
+	RemovedWord    color.Color
 	Border         color.Color
 	Accent         color.Color
 	Assistant      color.Color
 	User           color.Color
 	Plan           color.Color
+	Shell          color.Color
 	Success        color.Color
 	Warning        color.Color
 	Error          color.Color
@@ -52,8 +57,8 @@ func Default() Theme {
 	no := lipgloss.NoColor{}
 	if os.Getenv("NO_COLOR") != "" {
 		return Theme{
-			Base: base, Background: no, Surface: no, Primary: no, Secondary: no, Dim: no, Faint: no, QuietAdded: no, QuietRemoved: no, QuietAccent: no, Border: no, Accent: no,
-			Assistant: no, User: no, Plan: no, Success: no, Warning: no, Error: no, Info: no,
+			Base: base, Background: no, Surface: no, Primary: no, Secondary: no, Dim: no, Faint: no, QuietAdded: no, QuietRemoved: no, QuietAccent: no, AddedLine: no, RemovedLine: no, AddedWord: no, RemovedWord: no, Border: no, Accent: no,
+			Assistant: no, User: no, Plan: no, Shell: no, Success: no, Warning: no, Error: no, Info: no,
 			ApprovalDanger: no, NoColor: true,
 		}
 	}
@@ -71,11 +76,16 @@ func Default() Theme {
 		QuietAdded:     tone("#3C8259", "#6DB188"),
 		QuietRemoved:   tone("#B5505E", "#CC7580"),
 		QuietAccent:    tone("#8F6D1F", "#BE9A52"),
+		AddedLine:      tone("#E4F3E8", "#17301F"),
+		RemovedLine:    tone("#FAE6E8", "#391D22"),
+		AddedWord:      tone("#B9E2C6", "#285C3D"),
+		RemovedWord:    tone("#F3C1C7", "#6E333D"),
 		Border:         tone("#B4BAC4", "#5A6475"),
 		Accent:         accent,
 		Assistant:      accent,
 		User:           tone("#1F6FB8", "#70ADEC"),
 		Plan:           tone("#6D5BC0", "#A99BE0"),
+		Shell:          tone("#B3206E", "#FF6FB5"),
 		Success:        tone("#2E7D4F", "#70C991"),
 		Warning:        tone("#8A6100", "#D8AD5D"),
 		Error:          failure,

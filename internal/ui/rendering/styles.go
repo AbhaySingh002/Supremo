@@ -21,6 +21,11 @@ type Styles struct {
 	QuietAdded     lipgloss.Style
 	QuietRemoved   lipgloss.Style
 	QuietAccent    lipgloss.Style
+	AddedLine      lipgloss.Style
+	RemovedLine    lipgloss.Style
+	AddedWord      lipgloss.Style
+	RemovedWord    lipgloss.Style
+	Shell          lipgloss.Style // the ! of a command the user runs
 	Accent         lipgloss.Style
 	Assistant      lipgloss.Style
 	User           lipgloss.Style
@@ -59,6 +64,11 @@ func NewStyles() Styles {
 		QuietAdded:     base.Foreground(design.QuietAdded),
 		QuietRemoved:   base.Foreground(design.QuietRemoved),
 		QuietAccent:    base.Foreground(design.QuietAccent),
+		AddedLine:      base.Background(design.AddedLine),
+		RemovedLine:    base.Background(design.RemovedLine),
+		AddedWord:      base.Background(design.AddedWord),
+		RemovedWord:    base.Background(design.RemovedWord),
+		Shell:          base.Bold(true).Foreground(design.Shell),
 		Accent:         base.Bold(true).Foreground(design.Accent),
 		Assistant:      base.Foreground(design.Assistant),
 		User:           base.Bold(true).Foreground(design.User),
