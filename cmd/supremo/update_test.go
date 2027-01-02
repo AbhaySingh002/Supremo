@@ -97,7 +97,7 @@ func TestUpdateCoversTheObscuraInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	broken = true
-	run("damaged", false, "v0.1.0", "Obscura was left as it was", "checksum mismatch")
+	run("damaged", false, "v0.1.0", "Obscura was left as it was", "checksum mismatch", "You have the newest Supremo.", "<nil>")
 	broken = false
 	run("update", false, "v0.2.0", "Updated to Obscura v0.2.0.")
 

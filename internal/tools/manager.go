@@ -22,12 +22,14 @@ type ApprovalRequest struct {
 	Tool          string
 	Arguments     string
 	Input         any
+	SessionLabel  string // what allowing it for the session would cover
 }
 
 type ApprovalResolution struct {
-	Decision string
-	Reason   string
-	Input    any
+	Decision   string
+	Reason     string
+	Input      any
+	ForSession bool // with "approved": do not ask again for the same kind of action
 }
 
 type ApprovalRecorder interface {
@@ -43,6 +45,9 @@ type Manager struct {
 	report           func(Event)
 	activity         []Activity
 	approvalRecorder ApprovalRecorder
+	turn             chan struct{}   // held while the user decides; one question at a time
+	granted          map[string]bool // session scopes the user allowed
+	pages            map[string]bool // addresses from the user or a search
 }
 
 // SetReporter emits execution lifecycle events for interactive clients.
@@ -111,6 +116,9 @@ func (m *Manager) ResolveApproval(interactionID string, resolution ApprovalResol
 			return err
 		}
 	}
+	if resolution.ForSession && decision.err == nil && !decision.revised {
+		m.granted[request.grant] = true
+	}
 	m.pending = nil
 	request.decision <- decision
 	return nil
@@ -119,7 +127,7 @@ func (m *Manager) ResolveApproval(interactionID string, resolution ApprovalResol
 // NewManager creates a new Manager with the given tool registry.
 func NewManager(r *Registry) *Manager {
 	return &Manager{
-		registry: r,
+		registry: r, turn: make(chan struct{}, 1), granted: make(map[string]bool), pages: make(map[string]bool),
 	}
 }
 
@@ -192,7 +200,22 @@ func (m *Manager) Execute(
 		recordLifecycle(ctx, Lifecycle{Tool: name, Status: "dry_run", Input: input, Result: result, Arguments: arguments, Access: desc.Access, SideEffect: desc.SideEffect, Family: desc.Family})
 		return result, nil
 	}
+	grant, label := sessionScope(name, input)
 	requiresApproval := RequiresApprovalFor(ctx, desc, input)
+	if !requiresApproval && !m.isGranted(grant) && m.reachesOut(ctx, name, input) {
+		// Superman mode asks nothing, but a one-shot run without --approve, or
+		// in a folder that is not trusted, was not given that much freedom.
+		requiresApproval = ApprovalModeFromContext(ctx) != ApprovalSuperman
+		if !requiresApproval && (IsDryRun(ctx) || IsReadOnly(ctx)) {
+			result := BuildToolResult(false, "Not done: this reads a private file or opens a website nobody has allowed, which a run without --approve may not do. Continue without it and say so.", nil)
+			result.Status = ToolStatusDenied
+			result.Error = &ToolError{Class: ErrorClassPermission, Message: result.Message}
+			m.record(ctx, name, "denied", result.Message, arguments, "")
+			recordLifecycle(ctx, Lifecycle{Tool: name, Status: "denied", Input: input, Result: result, Arguments: arguments})
+			return result, nil
+		}
+	}
+	requiresApproval = requiresApproval && !m.isGranted(grant)
 	if requiresApproval && IsDelegated(ctx) {
 		// A child agent has no user to ask: its approval request would never
 		// reach the interface and the child, and its parent, would wait
@@ -207,7 +230,7 @@ func (m *Manager) Execute(
 	}
 	if requiresApproval {
 		logging.Info("Tool approval requested (tool=%s args=%s)", name, arguments)
-		approvedInput, revised, err := m.waitForApproval(ctx, name, input)
+		approvedInput, revised, err := m.waitForApproval(ctx, name, input, grant, label)
 		if err != nil {
 			logging.Warn("Tool approval rejected (tool=%s): %v", name, err)
 			m.record(ctx, name, "denied", err.Error(), renderToolCall(name, input), "")
@@ -234,6 +257,9 @@ func (m *Manager) Execute(
 	m.recordEvent(ctx, Event{Time: time.Now().UTC(), Tool: name, Status: "running", Arguments: arguments})
 	recordLifecycle(ctx, Lifecycle{Tool: name, Status: "called", Input: input, Arguments: arguments, Access: desc.Access, SideEffect: desc.SideEffect, Family: desc.Family})
 	result, err := executeTool(ctx, tool, name, input)
+	if name == "web_search" && result != nil {
+		m.knowResults(result.Data)
+	}
 	result, rawOutput := NormalizeToolResult(name, input, result, err)
 	duration := time.Since(start)
 	status := "completed"
@@ -292,17 +318,28 @@ func (m *Manager) Descriptor(name string) (ToolDescriptor, error) {
 	return m.registry.Descriptor(name)
 }
 
-func (m *Manager) waitForApproval(ctx context.Context, name string, input any) (any, bool, error) {
+func (m *Manager) isGranted(scope string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.granted[scope]
+}
+
+func (m *Manager) waitForApproval(ctx context.Context, name string, input any, grant, label string) (any, bool, error) {
 	id, err := storage.NewID()
 	if err != nil {
 		return nil, false, err
 	}
-	request := &approvalRequest{id: id, decision: make(chan approvalDecision, 1), tool: name, arguments: renderToolCall(name, input), input: input, scope: ProgressScopeFromContext(ctx)}
-	m.mu.Lock()
-	if m.pending != nil {
-		m.mu.Unlock()
-		return nil, false, fmt.Errorf("another tool call is already awaiting approval")
+	select { // calls that run side by side ask one after the other
+	case m.turn <- struct{}{}:
+		defer func() { <-m.turn }()
+	case <-ctx.Done():
+		return nil, false, ctx.Err()
 	}
+	if m.isGranted(grant) { // allowed by the question before this one
+		return input, false, nil
+	}
+	request := &approvalRequest{id: id, decision: make(chan approvalDecision, 1), tool: name, arguments: renderToolCall(name, input), input: input, scope: ProgressScopeFromContext(ctx), grant: grant, label: label}
+	m.mu.Lock()
 	m.pending = request
 	if m.approvalRecorder != nil {
 		if err := m.approvalRecorder.RecordApprovalRequested(ctx, approvalRequestValue(request)); err != nil {
@@ -334,7 +371,7 @@ func (m *Manager) waitForApproval(ctx context.Context, name string, input any) (
 
 func approvalRequestValue(request *approvalRequest) ApprovalRequest {
 	return ApprovalRequest{InteractionID: request.id, SessionID: request.scope.SessionID, RunID: request.scope.RunID,
-		MessageID: request.scope.MessageID, CallID: request.scope.CallID, Tool: request.tool, Arguments: request.arguments, Input: request.input}
+		MessageID: request.scope.MessageID, CallID: request.scope.CallID, Tool: request.tool, Arguments: request.arguments, Input: request.input, SessionLabel: request.label}
 }
 
 // Validate checks the generic required-field portion of a registered tool's schema.

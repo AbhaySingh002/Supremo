@@ -88,7 +88,7 @@ func interactionResponse(request api.RespondInteractionRequest, kind string) (js
 		data, _ := json.Marshal(map[string]any{"answers": answers.Answers, "reason": ""})
 		return data, tools.ApprovalResolution{}, answers, nil
 	}
-	resolution := tools.ApprovalResolution{Reason: request.Reason}
+	resolution := tools.ApprovalResolution{Reason: request.Reason, ForSession: request.ForSession}
 	switch request.Decision {
 	case "approve", "approved":
 		resolution.Decision = "approved"
@@ -105,7 +105,7 @@ func interactionResponse(request api.RespondInteractionRequest, kind string) (js
 	default:
 		return nil, resolution, questions.AnswerSet{}, apiError(api.CodeInvalidArgument, "decision must be approve, deny, or edit", false)
 	}
-	data, _ := json.Marshal(map[string]any{"decision": resolution.Decision, "reason": resolution.Reason, "input": resolution.Input})
+	data, _ := json.Marshal(map[string]any{"decision": resolution.Decision, "reason": resolution.Reason, "input": resolution.Input, "for_session": resolution.ForSession})
 	return data, resolution, questions.AnswerSet{}, nil
 }
 

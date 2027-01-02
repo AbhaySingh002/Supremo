@@ -101,6 +101,20 @@ func DecomposeCommand(command string, args []string) (string, []string, error) {
 	}
 
 	stmt := file.Stmts[0]
+	needsShell := false // patterns, ~, braces, and escapes mean nothing to a program
+	syntax.Walk(stmt, func(node syntax.Node) bool {
+		switch n := node.(type) {
+		case *syntax.Lit:
+			needsShell = needsShell || strings.ContainsAny(n.Value, "\\*?[{~")
+		case *syntax.SglQuoted:
+			needsShell = needsShell || n.Dollar
+		}
+		return true
+	})
+	if needsShell && runtime.GOOS != "windows" {
+		bin, shellArgs := ShellInvocation(command)
+		return bin, shellArgs, nil
+	}
 	call, ok := stmt.Cmd.(*syntax.CallExpr)
 	if !ok || len(call.Args) == 0 || len(call.Assigns) > 0 || len(stmt.Redirs) > 0 || stmt.Background || stmt.Negated {
 		bin, shellArgs := ShellInvocation(command)

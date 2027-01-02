@@ -36,8 +36,8 @@ func TestApprovalModelAllowDenyEditAuto(t *testing.T) {
 	model, _ = model.Update(tea.KeyPressMsg{Code: '2', Text: "2"})
 	_, cmd = model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	act, ok = cmd().(approval.ApprovalActionMsg)
-	if !ok || act.Action != "auto" {
-		t.Fatalf("expected numbered auto action, got %#v", act)
+	if !ok || act.Action != "session" {
+		t.Fatalf("expected numbered session action, got %#v", act)
 	}
 
 	// 3. Test 'y' emits allow.
@@ -69,8 +69,8 @@ func TestApprovalModelAllowDenyEditAuto(t *testing.T) {
 	}
 	msg = cmd()
 	act, ok = msg.(approval.ApprovalActionMsg)
-	if !ok || act.Action != "auto" {
-		t.Fatalf("expected auto action, got %#v", msg)
+	if !ok || act.Action != "session" {
+		t.Fatalf("expected session action, got %#v", msg)
 	}
 
 	// 6. Test 'e' enters editing mode.

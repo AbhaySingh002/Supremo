@@ -118,6 +118,7 @@ func TestToolErrorResilience_RawExecutionErrorStaysRecoverable(t *testing.T) {
 	}
 
 	agent := &Agent{workspace: root, toolManager: tools.NewManager(registry), transcript: newDurableMemory(store)}
+	agent.toolManager.KnowPages("https://example.com")
 	session := &Session{ID: "sess-resilience-raw", Name: "Resilience Raw Session"}
 	if err := session.Save(root); err != nil {
 		t.Fatal(err)

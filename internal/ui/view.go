@@ -99,7 +99,33 @@ func (m Model) View() tea.View {
 	if m.active != nil {
 		v.ProgressBar = tea.NewProgressBar(tea.ProgressBarIndeterminate, 0)
 	}
+	v.ProgramStatus = m.programStatus()
+	if m.used && !m.temporary && m.executable != "" {
+		v.ProgramResume = &tea.ProgramResume{Args: []string{m.executable, "--resume", m.session.ID}, Dir: m.workspace}
+	}
 	return v
+}
+
+// programStatus tells terminals that show it in their tabs what Supremo is
+// doing; others ignore it.
+func (m Model) programStatus() *tea.ProgramStatus {
+	switch {
+	case m.surface == surfaceApproval:
+		return &tea.ProgramStatus{State: tea.ProgramStateBlocked, Kind: tea.ProgramStatusKindPermission}
+	case m.surface == surfacePlanQuestion:
+		return &tea.ProgramStatus{State: tea.ProgramStateBlocked, Kind: tea.ProgramStatusKindQuestion}
+	case m.active != nil:
+		return &tea.ProgramStatus{State: tea.ProgramStateWorking}
+	}
+	return &tea.ProgramStatus{State: tea.ProgramStateIdle}
+}
+
+// notify shows a desktop notification, unless the user is looking anyway.
+func (m Model) notify(text string) tea.Cmd {
+	if m.terminalFocused {
+		return nil
+	}
+	return tea.Notify("Supremo", text)
 }
 
 func (m Model) windowTitle() string {

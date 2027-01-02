@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -221,5 +222,58 @@ func TestRemoveWorkspaceDataDeletesDurableState(t *testing.T) {
 	t.Cleanup(func() { _ = CloseWorkspace(root) })
 	if _, err := reopened.Session(context.Background(), "s1"); err == nil {
 		t.Fatal("purged session came back")
+	}
+}
+
+func TestAnotherProcessCannotOpenTheHistory(t *testing.T) {
+	root, dataDir := t.TempDir(), t.TempDir()
+	openDurableForTest(t, root, dataDir)
+	clean, _ := canonicalRoot(root)
+	repositories.Lock()
+	first := repositories.byRoot[clean]
+	delete(repositories.byRoot, clean) // what another process knows: nothing
+	repositories.Unlock()
+	if _, err := OpenDurable(root, dataDir); !errors.Is(err, ErrInUse) {
+		t.Fatalf("second open: %v", err)
+	}
+	if err := RemoveWorkspaceData(root, dataDir); !errors.Is(err, ErrInUse) {
+		t.Fatalf("deleting a history in use: %v", err)
+	}
+	repositories.Lock()
+	repositories.byRoot[clean] = first
+	repositories.Unlock()
+	if err := CloseWorkspace(root); err != nil {
+		t.Fatal(err)
+	}
+	openDurableForTest(t, root, dataDir) // free again
+	if err := CloseWorkspace(root); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAFailedWriteLeavesAReadableJournal(t *testing.T) {
+	const whole = "{\"whole\":1}\n"
+	path := filepath.Join(t.TempDir(), journalFile)
+	if err := os.WriteFile(path, []byte(whole+"{\"ha"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := &journal{path: path, file: file, size: int64(len(whole))}
+	full := errors.New("no space left on device")
+	if err := j.cut(full); err != full {
+		t.Fatal(err)
+	}
+	if err := j.append([]byte("{}\n"), true); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != whole+"{}\n" {
+		t.Fatalf("journal = %q", data)
+	}
+	file.Close() // now neither writing nor cutting works
+	if err := j.append([]byte("{}\n"), false); err == nil || j.broken == nil {
+		t.Fatalf("the journal goes on after half a record: %v", err)
 	}
 }

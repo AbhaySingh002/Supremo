@@ -454,11 +454,16 @@ func (m Model) applyAPIEvent(event api.Event) (Model, tea.Cmd) {
 		if last := len(m.entries) - 1; run.Status == "failed" && last >= 0 && m.entries[last].kind == entryError {
 			run.Status = "reported"
 		}
+		var notice tea.Cmd
+		if len(m.queue) == 0 && run.Status != "cancelled" {
+			notice = m.notify(map[bool]string{true: "The answer is ready", false: "The run stopped with an error"}[run.Status == "completed"])
+		}
 		m.finishRun(run)
-		return m.afterRun(tea.Batch(m.refreshSession(), workspaceStatusAPICmd(m.ctx, m.client)))
+		return m.afterRun(tea.Batch(m.refreshSession(), workspaceStatusAPICmd(m.ctx, m.client), notice))
 	case api.EventInteractionRequest:
 		if request, err := decodeEvent[api.InteractionEvent](event); err == nil {
 			m.openInteraction(api.Interaction{ID: request.InteractionID, SessionID: event.SessionID, RunID: request.RunID, Kind: request.Kind, Status: "pending", Data: request.Data})
+			return m, m.notify("Waiting for your answer")
 		}
 	case api.EventInteractionResolve:
 		if resolved, err := decodeEvent[api.InteractionEvent](event); err == nil && resolved.InteractionID == m.pendingInteraction {
@@ -576,6 +581,7 @@ func (m *Model) openInteraction(interaction api.Interaction) {
 		}
 		m.closeSurface()
 		m.approval = approval.NewApprovalModel(data.Tool, cleanText(approvalJSON(arguments)), m.styles)
+		m.approval.SetSessionLabel(cleanText(data.SessionLabel))
 		m.openSurface(surfaceApproval)
 	case "question":
 		var request api.QuestionRequest

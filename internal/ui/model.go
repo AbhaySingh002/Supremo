@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -81,6 +82,7 @@ type Options struct {
 	Trusted        bool
 	PickSession    bool // open the session picker once connected
 	TrustWorkspace func() error
+	Temporary      bool // chats are not saved: another Supremo has this folder open
 }
 
 const (
@@ -194,6 +196,8 @@ type Model struct {
 	debug           bool
 	trusted         bool
 	trustWorkspace  func() error
+	temporary       bool
+	executable      string // for resuming this chat
 }
 
 // New creates the root API-backed frontend model.
@@ -220,6 +224,7 @@ func New(client api.Client, workspace, sessionID string, options Options) Model 
 	for _, command := range registry.List() {
 		suggestions = append(suggestions, selectors.Command{Name: command.Name, Description: command.Description})
 	}
+	executable, _ := os.Executable() // empty: the terminal is not told how to resume
 	m := Model{
 		composerModel: composerModel{
 			input:       input,
@@ -248,6 +253,8 @@ func New(client api.Client, workspace, sessionID string, options Options) Model 
 		debug:           options.Debug,
 		trusted:         options.Trusted,
 		trustWorkspace:  options.TrustWorkspace,
+		temporary:       options.Temporary,
+		executable:      executable,
 	}
 	m.restyle()
 	m.input.Focus()

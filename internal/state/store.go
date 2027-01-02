@@ -52,6 +52,7 @@ type Store struct {
 	// journal persists mutations for a durable store (nil when in-memory);
 	// durable stores keep their objects directory on close.
 	journal *journal
+	lock    *os.File // held while the journal is open
 	durable bool
 
 	workspaceMemory   string
@@ -143,6 +144,10 @@ func CloseWorkspace(root string) error {
 	store.mu.Lock()
 	journalErr := store.journal.close()
 	store.journal = nil
+	if store.lock != nil {
+		_ = store.lock.Close()
+		store.lock = nil
+	}
 	store.events = nil
 	store.sessions = nil
 	store.messages = nil

@@ -206,3 +206,21 @@ func TestEditedApprovalUsesInteractionIDAndRevisedInput(t *testing.T) {
 		t.Fatalf("edited approval response = %#v", client.response)
 	}
 }
+
+func TestAllowForThisSessionKeepsTheMode(t *testing.T) {
+	client := &behaviorClient{}
+	u := newUITest(t, 80, 24)
+	u.m.client = client
+	u.m.openInteraction(api.Interaction{ID: "interaction-session", Kind: "approval", Data: json.RawMessage(`{"tool":"execute_command","arguments":{"command":"go test ./..."},"session_label":"Allow “go test …” for this session"}`)})
+	u.want("dialog", u.view(), "2. Allow “go test …” for this session")
+	_, cmd := u.m.update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	if cmd == nil {
+		t.Fatal("the choice was not sent")
+	}
+	if _, batch := cmd().(tea.BatchMsg); batch {
+		t.Fatal("the choice also changed something else")
+	}
+	if client.response.Decision != "approve" || !client.response.ForSession {
+		t.Fatalf("response = %#v", client.response)
+	}
+}

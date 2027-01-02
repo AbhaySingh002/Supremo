@@ -19,6 +19,7 @@ import (
 // and lets compaction drop superseded versions.
 const (
 	journalFile    = "journal.jsonl"
+	journalLock    = "lock"
 	journalObjects = "objects"
 
 	recordEvent            = "event"
@@ -66,9 +67,14 @@ type archivedMessagesRecord struct {
 }
 
 type journal struct {
-	path string
-	file *os.File
+	path   string
+	file   *os.File
+	size   int64 // whole records only
+	broken error // set when half a record could not be removed
 }
+
+// ErrInUse means that another Supremo process has the workspace's history open.
+var ErrInUse = errors.New("another Supremo is open in this folder")
 
 // WorkspaceDataDir is where a workspace's durable state lives: outside the
 // repository, under the user's Supremo data directory.
@@ -82,7 +88,9 @@ func WorkspaceDataDir(dataDir, root string) (string, error) {
 
 // OpenDurable opens the workspace store backed by a journal under dataDir and
 // replays it. Later Open calls for the same workspace return this instance,
-// so only the composition root needs to choose durability.
+// so only the composition root needs to choose durability. It returns ErrInUse
+// while another process has the journal: two writers would lose chats and run
+// queued prompts twice.
 func OpenDurable(root, dataDir string) (*Store, error) {
 	clean, err := canonicalRoot(root)
 	if err != nil {
@@ -100,24 +108,37 @@ func OpenDurable(root, dataDir string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Join(dir, journalObjects), 0o700); err != nil {
 		return nil, fmt.Errorf("create workspace data directory: %w", err)
 	}
+	lock, err := lockFile(filepath.Join(dir, journalLock))
+	if err != nil {
+		return nil, fmt.Errorf("lock workspace history: %w", err)
+	}
 	store := newStore(clean, filepath.Join(dir, journalObjects))
 	store.durable = true
 	j, err := store.loadJournal(filepath.Join(dir, journalFile))
 	if err != nil {
+		lock.Close()
 		return nil, err
 	}
-	store.journal = j
+	store.journal, store.lock = j, lock
 	repositories.byRoot[clean] = store
 	return store, nil
 }
 
 // RemoveWorkspaceData deletes a workspace's durable state. The store must be
-// closed first.
+// closed first. It returns ErrInUse while another process has it open.
 func RemoveWorkspaceData(root, dataDir string) error {
 	dir, err := WorkspaceDataDir(dataDir, root)
 	if err != nil {
 		return err
 	}
+	lock, err := lockFile(filepath.Join(dir, journalLock))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("lock workspace history: %w", err)
+	}
+	lock.Close() // Windows cannot delete an open file
 	return os.RemoveAll(dir)
 }
 
@@ -134,15 +155,32 @@ func (s *Store) journalLocked(kind string, value any, sync bool) error {
 	if err != nil {
 		return fmt.Errorf("encode %s record: %w", kind, err)
 	}
-	if _, err := s.journal.file.Write(append(line, '\n')); err != nil {
-		return fmt.Errorf("write workspace journal: %w", err)
+	return s.journal.append(append(line, '\n'), sync)
+}
+
+func (j *journal) append(line []byte, sync bool) error {
+	if j.broken != nil {
+		return j.broken
 	}
-	if sync {
-		if err := s.journal.file.Sync(); err != nil {
-			return fmt.Errorf("sync workspace journal: %w", err)
-		}
+	_, err := j.file.Write(line)
+	if err == nil && sync {
+		err = j.file.Sync()
 	}
-	return nil
+	if err == nil {
+		j.size += int64(len(line))
+		return nil
+	}
+	return j.cut(fmt.Errorf("write workspace journal: %w", err))
+}
+
+// cut removes what a failed write, such as on a full disk, left behind: a
+// record after half a record would make the whole journal unreadable.
+func (j *journal) cut(err error) error {
+	if cutErr := j.file.Truncate(j.size); cutErr != nil {
+		j.broken = errors.Join(err, cutErr)
+		return j.broken
+	}
+	return err
 }
 
 // loadJournal replays an existing journal into the store, truncates a torn
@@ -165,7 +203,7 @@ func (s *Store) loadJournal(path string) (*journal, error) {
 			return nil, fmt.Errorf("truncate torn journal tail: %w", err)
 		}
 	}
-	j := &journal{path: path, file: file}
+	j := &journal{path: path, file: file, size: good}
 	if good >= journalCompactMinBytes && records > 2*s.liveRecordCount() {
 		if err := s.compactJournal(j); err != nil {
 			file.Close()
@@ -376,8 +414,13 @@ func (s *Store) compactJournal(j *journal) error {
 	if err != nil {
 		return fmt.Errorf("reopen compacted journal: %w", err)
 	}
+	info, err := reopened.Stat()
+	if err != nil {
+		reopened.Close()
+		return fmt.Errorf("reopen compacted journal: %w", err)
+	}
 	_ = j.file.Close()
-	j.file = reopened
+	j.file, j.size = reopened, info.Size()
 	return nil
 }
 

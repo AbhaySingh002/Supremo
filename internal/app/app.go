@@ -61,6 +61,7 @@ type App struct {
 	Browser         *browser.Manager
 	Workspace       string
 	Trusted         bool
+	Temporary       bool // another Supremo has this folder's history open; chats here are not saved
 
 	contextBuilder *agent.RealContextBuilder
 }
@@ -104,6 +105,10 @@ func NewWithRuntimeOverrides(overrides providers.RuntimeOverrides) (*App, error)
 	// Sessions, their event logs, and working state survive restarts: the
 	// store journals to the user's data directory, never into the repository.
 	store, err := state.OpenDurable(workspace, state.DataDir())
+	temporary := errors.Is(err, state.ErrInUse)
+	if temporary {
+		store, err = state.Open(workspace) // in memory, so the two never share a file
+	}
 	if err != nil {
 		return nil, fmt.Errorf("open workspace state: %w", err)
 	}
@@ -200,6 +205,7 @@ func NewWithRuntimeOverrides(overrides providers.RuntimeOverrides) (*App, error)
 		Backend:         backendService,
 		Workspace:       workspace,
 		Trusted:         trusted,
+		Temporary:       temporary,
 		contextBuilder:  contextBuilder,
 	}, nil
 }

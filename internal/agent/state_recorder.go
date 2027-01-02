@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AbhaySingh002/supremo/internal/hostexec"
 	"github.com/AbhaySingh002/supremo/internal/sessionlog"
 	"github.com/AbhaySingh002/supremo/internal/state"
 	"github.com/AbhaySingh002/supremo/internal/tools"
@@ -199,7 +200,12 @@ func workspaceSnapshot(ctx context.Context, root, toolName string) state.Workspa
 }
 
 func gitValue(ctx context.Context, root string, args ...string) string {
-	output, err := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...).Output()
+	if !WorkspaceTrusted(root) {
+		return ""
+	}
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
+	cmd.Env = append(cmd.Environ(), hostexec.GitEnvironment()...)
+	output, err := cmd.Output()
 	if err != nil {
 		return ""
 	}

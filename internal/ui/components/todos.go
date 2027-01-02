@@ -1,6 +1,7 @@
 package components
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/AbhaySingh002/supremo/internal/api"
@@ -55,4 +56,15 @@ func ParseTodosFromObject(values map[string]any) []api.TodoItem {
 		out = append(out, api.TodoItem{Content: content, Status: status})
 	}
 	return out
+}
+
+func decodeObject(raw string) (map[string]any, bool) {
+	if start := strings.Index(raw, "{"); start >= 0 {
+		raw = raw[start:]
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil || decoded == nil {
+		return nil, false
+	}
+	return decoded, true
 }

@@ -101,6 +101,9 @@ func (m Model) statusLine() string {
 	default:
 		left = append(left, m.styles.Muted.Render(approvalModeLabel(m.session.ApprovalMode)))
 	}
+	if m.temporary {
+		left = append(left, m.styles.Warning.Render("open in another window: chats not saved"))
+	}
 	if m.planDraft || m.session.PlanModeActive() {
 		left = append(left, m.styles.Accent.Render("plan mode"))
 	}

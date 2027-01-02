@@ -40,7 +40,7 @@ func NewBroker(store *state.Store) *Broker {
 }
 
 func (b *Broker) RecordApprovalRequested(ctx context.Context, request tools.ApprovalRequest) error {
-	data, err := json.Marshal(map[string]any{"tool": request.Tool, "call_id": request.CallID, "arguments": request.Arguments})
+	data, err := json.Marshal(map[string]any{"tool": request.Tool, "call_id": request.CallID, "arguments": request.Arguments, "session_label": request.SessionLabel})
 	if err != nil {
 		return err
 	}
@@ -50,7 +50,7 @@ func (b *Broker) RecordApprovalRequested(ctx context.Context, request tools.Appr
 }
 
 func (b *Broker) RecordApprovalResolved(ctx context.Context, request tools.ApprovalRequest, resolution tools.ApprovalResolution) error {
-	data, err := json.Marshal(map[string]any{"decision": resolution.Decision, "reason": resolution.Reason, "input": resolution.Input})
+	data, err := json.Marshal(map[string]any{"decision": resolution.Decision, "reason": resolution.Reason, "input": resolution.Input, "for_session": resolution.ForSession})
 	if err != nil {
 		return err
 	}

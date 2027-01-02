@@ -561,9 +561,10 @@ type InteractionEvent struct {
 }
 
 type ApprovalRequestData struct {
-	Tool      string          `json:"tool"`
-	CallID    string          `json:"call_id,omitempty"`
-	Arguments json.RawMessage `json:"arguments"`
+	Tool         string          `json:"tool"`
+	CallID       string          `json:"call_id,omitempty"`
+	Arguments    json.RawMessage `json:"arguments"`
+	SessionLabel string          `json:"session_label,omitempty"` // what for_session would cover
 }
 
 type QuestionOption struct {
@@ -621,6 +622,7 @@ type RespondInteractionRequest struct {
 	Decision      string          `json:"decision,omitempty"`
 	Reason        string          `json:"reason,omitempty"`
 	RevisedInput  json.RawMessage `json:"revised_input,omitempty"`
+	ForSession    bool            `json:"for_session,omitempty"` // with approve: do not ask again for the same kind of action
 	Answers       json.RawMessage `json:"answers,omitempty"`
 }
 

@@ -502,12 +502,9 @@ func (m Model) updateApprovalKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case "deny":
 		request.Decision, request.Reason = "deny", "denied in Supremo TUI"
 	}
+	request.ForSession = action.Action == "session"
 	m.approval.SetDeciding(true)
-	respond := respondInteractionCmd(m.ctx, m.client, request)
-	if action.Action == "auto" {
-		return m, tea.Batch(respond, setApprovalModeCmd(m.ctx, m.client, m.session, "superman"))
-	}
-	return m, respond
+	return m, respondInteractionCmd(m.ctx, m.client, request)
 }
 
 func approvalJSON(arguments string) string {

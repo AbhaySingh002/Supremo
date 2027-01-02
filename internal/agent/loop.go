@@ -57,6 +57,9 @@ func (a *Agent) RunAccepted(ctx context.Context, session *Session, request RunRe
 		},
 	}
 	a.hooks.NotifyUserInput(runtime.UserInputRun)
+	if session.Origin != "subagent" && a.toolManager != nil { // a subagent's prompt is the model's text
+		a.toolManager.KnowPages(userInput)
+	}
 	logging.Info("User prompt received (session=%s): %s", session.ID, userInput)
 	req := newTurnRequest(session, models.Message{LocalID: request.MessageID, Role: models.RoleUser, Content: userInput}, cfg)
 	result := a.enqueueAndDrive(ctx, req)

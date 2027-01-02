@@ -76,6 +76,9 @@ func main() {
 		os.Exit(1)
 	}
 	defer application.Close()
+	if application.Temporary {
+		fmt.Fprintln(os.Stderr, "Another Supremo is open in this folder, so chats here are not saved and older ones are not listed.")
+	}
 	if options.debug {
 		application.Agent.SetDebug(true)
 	}
@@ -118,6 +121,7 @@ func main() {
 		Context: ctx, Debug: options.debug, Version: version,
 		Trusted:     application.Trusted,
 		PickSession: options.pick,
+		Temporary:   application.Temporary,
 		TrustWorkspace: func() error {
 			return application.TrustWorkspace()
 		},
@@ -139,7 +143,7 @@ func main() {
 		logging.Error("TUI program error: %v", err)
 	}
 	if final, ok := final.(ui.Model); ok {
-		if last, used := final.Session(); used {
+		if last, used := final.Session(); used && !application.Temporary {
 			fmt.Printf("\nResume this chat with: supremo --resume %s\n", last.ID)
 		} else if options.session == "" && options.resume == "" && !options.latest && last.ID == session.ID {
 			// An unused chat would only clutter the session list.
@@ -339,12 +343,9 @@ func runOneShot(application *app.App, session *agent.Session, options cliOptions
 	defer stop()
 	// One-shot runs never wait on an invisible confirmation. Without --approve,
 	// reads may proceed but every mutating tool is reported as a dry run.
-	// Untrusted workspaces keep the safe default approval mode: the session is
-	// read-only there anyway.
+	// An untrusted workspace is read-only whatever the mode.
 	session.NeedsName = false
-	if application.Trusted {
-		session.ApprovalMode = "superman"
-	}
+	session.ApprovalMode = "superman"
 	session.DryRun = !options.approve
 	if options.plan {
 		if err := application.Agent.SetPlanMode(ctx, session, true); err != nil {
@@ -432,9 +433,10 @@ func update(ctx context.Context, updater selfupdate.Updater, manager *browser.Ma
 	if err != nil {
 		steps.clear()
 		if ctx.Err() != nil {
-			err = errors.New("stopped")
+			return errors.New("stopped; Obscura was left as it was")
 		}
-		return fmt.Errorf("Obscura was left as it was: %w", err)
+		// Supremo itself is fine, so this is no reason to fail.
+		steps.print(steps.styles.Warning.Render("! Obscura was left as it was: " + err.Error()))
 	}
 	if obscura != "" {
 		newer = append(newer, "Obscura "+obscura)

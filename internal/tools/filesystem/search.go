@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AbhaySingh002/supremo/internal/hostexec"
 	"github.com/AbhaySingh002/supremo/internal/tools"
 )
 
@@ -431,6 +432,7 @@ func gitListFiles(ctx context.Context, root, base string) ([]string, bool) {
 		args = append(args, "--", base)
 	}
 	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Env = append(cmd.Environ(), hostexec.GitEnvironment()...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, false

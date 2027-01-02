@@ -130,6 +130,9 @@ func (t *ExecuteCommand) Execute(ctx context.Context, input any) (*tools.ToolRes
 		}
 	}
 	cmd.Env = sanitizeEnvironment(cmd.Environ(), parsed.Environment)
+	if hostexec.ValidateReadOnlyCommand(parsed.Command, parsed.Args) == nil {
+		cmd.Env = append(cmd.Env, hostexec.GitEnvironment()...) // nobody was asked about this command
+	}
 
 	// Execute command and capture output
 	cmdOutput, err := ExecuteCommandWithOutput(cmdCtx, cmd)
@@ -159,6 +162,7 @@ func sanitizeEnvironment(env []string, custom map[string]string) []string {
 		"BASH_ENV": true, "ENV": true, "PROMPT_COMMAND": true,
 		"GIT_EXTERNAL_DIFF": true, "LD_PRELOAD": true, "DYLD_INSERT_LIBRARIES": true,
 		"PAGER": true, "GIT_PAGER": true,
+		"SUPREMO_API_KEY": true, // a build script has no business with it
 	}
 	var cleaned []string
 	for _, entry := range env {

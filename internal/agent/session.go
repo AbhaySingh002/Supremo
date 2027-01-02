@@ -187,7 +187,7 @@ func loadSession(root, id string, migrate bool) (*Session, error) {
 	path := ""
 	var legacyData []byte
 	legacy := false
-	trusted := workspaceTrusted(root)
+	trusted := WorkspaceTrusted(root)
 	if saved, err := store.Session(context.Background(), id); err == nil {
 		if err := json.Unmarshal(saved.Data, &session); err != nil {
 			return nil, fmt.Errorf("load durable session: %w", err)
@@ -288,9 +288,9 @@ func loadSession(root, id string, migrate bool) (*Session, error) {
 	return &session, nil
 }
 
-// workspaceTrusted consults the persisted trust store for the workspace root.
+// WorkspaceTrusted consults the persisted trust store for the workspace root.
 // Unreadable trust state fails closed.
-func workspaceTrusted(root string) bool {
+func WorkspaceTrusted(root string) bool {
 	manager, err := security.NewTrustManager(security.DefaultTrustDir())
 	return err == nil && manager.IsTrusted(root)
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/AbhaySingh002/supremo/internal/agent"
 	"github.com/AbhaySingh002/supremo/internal/api"
+	"github.com/AbhaySingh002/supremo/internal/hostexec"
 	"github.com/AbhaySingh002/supremo/internal/providers"
 	"github.com/AbhaySingh002/supremo/internal/tools"
 )
@@ -172,15 +173,19 @@ func (s *Service) ToolActivity(_ context.Context, request api.SessionRequest) ([
 
 func (s *Service) WorkspaceStatus(ctx context.Context) (api.WorkspaceStatus, error) {
 	status := api.WorkspaceStatus{Workspace: s.workspace}
-	if _, err := runWorkspaceCommand(ctx, s.workspace, "git", "rev-parse", "--git-dir"); err != nil {
+	if !agent.WorkspaceTrusted(s.workspace) {
+		status.Error = "folder not trusted"
+		return status, nil
+	}
+	if _, err := workspaceGit(ctx, s.workspace, "rev-parse", "--git-dir"); err != nil {
 		status.Error = "not a git workspace"
 		return status, nil
 	}
-	branch, err := runWorkspaceCommand(ctx, s.workspace, "git", "branch", "--show-current")
+	branch, err := workspaceGit(ctx, s.workspace, "branch", "--show-current")
 	if err != nil {
 		branch = []byte("HEAD")
 	}
-	porcelain, err := runWorkspaceCommand(ctx, s.workspace, "git", "status", "--porcelain")
+	porcelain, err := workspaceGit(ctx, s.workspace, "status", "--porcelain")
 	if err != nil {
 		status.Error = "not a git workspace"
 		return status, nil
@@ -210,9 +215,9 @@ func workspaceChangedCount(porcelain string) int {
 }
 
 func (s *Service) WorkspaceDiff(ctx context.Context) (api.Diff, error) {
-	data, err := runWorkspaceCommand(ctx, s.workspace, "git", "diff", "HEAD")
+	data, err := workspaceGit(ctx, s.workspace, "diff", "HEAD")
 	if err != nil || len(strings.TrimSpace(string(data))) == 0 {
-		data, err = runWorkspaceCommand(ctx, s.workspace, "git", "diff")
+		data, err = workspaceGit(ctx, s.workspace, "diff")
 	}
 	if err != nil {
 		return api.Diff{}, err
@@ -276,8 +281,14 @@ func (s *Service) InitializeWorkspace(ctx context.Context) (api.WorkspaceStatus,
 	return s.WorkspaceStatus(ctx)
 }
 
-func runWorkspaceCommand(ctx context.Context, workspace, command string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, command, args...)
+// workspaceGit runs git in the workspace. git can start programs that a
+// repository names, so a folder has to be trusted first.
+func workspaceGit(ctx context.Context, workspace string, args ...string) ([]byte, error) {
+	if !agent.WorkspaceTrusted(workspace) {
+		return nil, errors.New("git is not used in a folder you have not trusted; /trust allow changes that")
+	}
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Env = append(cmd.Environ(), hostexec.GitEnvironment()...)
 	cmd.Dir = workspace
 	return cmd.Output()
 }

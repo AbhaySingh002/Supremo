@@ -20,7 +20,7 @@ import (
 
 // ApprovalActionMsg communicates the user's decision on a pending tool.
 type ApprovalActionMsg struct {
-	Action    string // "approve", "deny", "edit", "auto"
+	Action    string // "approve", "session", "deny", "edit"
 	Tool      string
 	Arguments string
 }
@@ -30,7 +30,7 @@ type KeyMap struct {
 	Approve key.Binding
 	Deny    key.Binding
 	Edit    key.Binding
-	Auto    key.Binding
+	Session key.Binding
 }
 
 // DefaultKeyMap returns the canonical approval key bindings.
@@ -38,12 +38,12 @@ var DefaultKeyMap = KeyMap{
 	Approve: key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "allow")),
 	Deny:    key.NewBinding(key.WithKeys("n", "esc"), key.WithHelp("n/esc", "deny")),
 	Edit:    key.NewBinding(key.WithKeys("e"), key.WithHelp("e", "edit")),
-	Auto:    key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "auto-approve")),
+	Session: key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "allow for this session")),
 }
 
 const (
 	approvalAllow = iota
-	approvalAuto
+	approvalSession
 	approvalEdit
 	approvalDeny
 )
@@ -52,6 +52,7 @@ const (
 type ApprovalModel struct {
 	tool      string
 	arguments string
+	session   string // what allowing it for the session covers
 	deciding  bool
 	editing   bool
 	choice    int
@@ -83,6 +84,14 @@ func NewApprovalModel(tool, arguments string, st rendering.Styles) *ApprovalMode
 		styles:    st,
 		keys:      DefaultKeyMap,
 		choice:    approvalAllow,
+		session:   "Allow for this session",
+	}
+}
+
+// SetSessionLabel says what allowing the action for the session covers.
+func (m *ApprovalModel) SetSessionLabel(label string) {
+	if label != "" {
+		m.session = label
 	}
 }
 
@@ -173,8 +182,8 @@ func (m *ApprovalModel) Update(msg tea.Msg) (*ApprovalModel, tea.Cmd) {
 		m.err = ""
 		m.input.SetValue(m.arguments)
 		return m, m.input.Focus()
-	case key.Matches(keyMsg, m.keys.Auto):
-		m.Select(approvalAuto)
+	case key.Matches(keyMsg, m.keys.Session):
+		m.Select(approvalSession)
 		return m, m.choiceAction()
 	}
 	var cmd tea.Cmd
@@ -190,8 +199,8 @@ func (m *ApprovalModel) choiceAction() tea.Cmd {
 	switch m.choice {
 	case approvalAllow:
 		action = "approve"
-	case approvalAuto:
-		action = "auto"
+	case approvalSession:
+		action = "session"
 	case approvalEdit:
 		action = "edit"
 		m.editing = true
@@ -214,7 +223,7 @@ func (m *ApprovalModel) View(width, maxHeight int) string {
 	promptText := FormatPrompt(m.tool, m.arguments)
 	actionHeader := m.styles.Text.Bold(true).Render(promptText)
 
-	choices := m.choiceView()
+	choices := m.choiceView(innerWidth)
 	footer := m.styles.Muted.Render("↑↓ select · 1-4 quick pick · enter confirm · esc deny")
 	if m.deciding {
 		footer = m.styles.Accent.Render("Submitting decision...")
@@ -267,10 +276,10 @@ func (m *ApprovalModel) View(width, maxHeight int) string {
 	return components.Card(m.styles.Modal, cardWidth, m.styles.ApprovalDanger.Render("Permission required"), strings.Join(bodyLines, "\n"))
 }
 
-func (m *ApprovalModel) choiceView() string {
+func (m *ApprovalModel) choiceView(width int) string {
 	labels := []string{
 		"Allow once",
-		"Allow for this session",
+		m.session,
 		"Edit command",
 		"Deny",
 	}
@@ -279,7 +288,7 @@ func (m *ApprovalModel) choiceView() string {
 	}
 	lines := make([]string, 0, len(labels))
 	for index, label := range labels {
-		lines = append(lines, components.MenuRow(fmt.Sprintf("%d. %s", index+1, label), "", false, index == m.choice, 48))
+		lines = append(lines, components.MenuRow(fmt.Sprintf("%d. %s", index+1, label), "", false, index == m.choice, width))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -367,6 +376,10 @@ func FormatPrompt(tool, arguments string) string {
 		return "Run shell command?"
 	case "browser_act":
 		return "Do this on the web page?"
+	case "web_fetch":
+		return "Open this website?"
+	case "read_file":
+		return "Read this file? It may hold passwords or keys."
 	default:
 		return "Execute tool: " + tool + "?"
 	}

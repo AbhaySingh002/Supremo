@@ -135,16 +135,8 @@ func IsReadOnlyCommand(toolName string, input any) bool {
 // researchCommandError validates an execute_command input for the research-only
 // boundary. It fails closed: input it cannot decode is an error.
 func researchCommandError(input any) error {
-	data, err := json.Marshal(input)
+	command, err := decodeCommand(input)
 	if err != nil {
-		return fmt.Errorf("decode command: %w", err)
-	}
-	var command struct {
-		Command     string            `json:"command"`
-		Args        []string          `json:"args"`
-		Environment map[string]string `json:"environment"`
-	}
-	if err := json.Unmarshal(data, &command); err != nil {
 		return fmt.Errorf("decode command: %w", err)
 	}
 	if len(command.Environment) > 0 {
@@ -201,6 +193,8 @@ type approvalRequest struct {
 	arguments string
 	input     any
 	scope     ProgressScope
+	grant     string // what "allow for this session" remembers
+	label     string
 }
 
 type approvalDecision struct {

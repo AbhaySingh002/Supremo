@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"strings"
 
-	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/formatters"
-	"github.com/alecthomas/chroma/v2/lexers"
-	chromastyles "github.com/alecthomas/chroma/v2/styles"
+	"github.com/alecthomas/chroma/v3"
+	"github.com/alecthomas/chroma/v3/formatters"
+	"github.com/alecthomas/chroma/v3/lexers"
+	chromastyles "github.com/alecthomas/chroma/v3/styles"
 )
 
 // HighlightDiff formats a unified git diff directly using Chroma's diff lexer,
@@ -48,7 +48,7 @@ func HighlightSource(source, language, filename string, ascii bool) string {
 		formatter = formatters.Fallback
 	}
 
-	iterator, err := lexer.Tokenise(nil, source)
+	iterator, err := lexer.Tokenise(source)
 	if err != nil {
 		return source
 	}

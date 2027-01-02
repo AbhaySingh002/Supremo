@@ -1,6 +1,11 @@
 package hostexec
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
 
 func TestValidateReadOnlyCommandAllowsInspection(t *testing.T) {
 	for _, tc := range []struct {
@@ -37,6 +42,11 @@ func TestValidateReadOnlyCommandAllowsInspection(t *testing.T) {
 		{"stderr to null", "bash", []string{"-c", "git status 2>/dev/null"}},
 		{"stderr to stdout", "bash", []string{"-c", "git log --oneline 2>&1 | head -20"}},
 		{"cd and list", "bash", []string{"-c", "cd internal && ls"}},
+		{"escaped quote", `grep -n "say \"hi\"" main.go`, nil},
+		{"rg flags", "rg -n --hidden -g '*.go' 'a{1,3}' .", nil},
+		{"jq field", "jq -r .environment package.json", nil},
+		{"listing into grep", "git ls-files | xargs grep -n TODO", nil},
+		{"input file", "wc -l < go.mod", nil},
 		{"nested shell", "sh", []string{"-c", "bash -c 'git log --oneline | head'"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -127,6 +137,33 @@ func TestValidateReadOnlyCommandRejectsMutationAndExecution(t *testing.T) {
 		{"eval", "bash", []string{"-c", "eval 'rm x'"}},
 		{"interactive shell", "bash", nil},
 		{"pager", "less", []string{"README.md"}},
+		// Programs in the repository that borrow a safe name.
+		{"program by path", "./ls", nil},
+		{"program in a folder", "tools/bin/git status", nil},
+		// Files written and programs started through less known ways.
+		{"uniq output", "uniq a.txt b.txt", nil},
+		{"sort joined -o", "sort -uo out in", nil},
+		{"sort compress", "sort --compress-program=./x f", nil},
+		{"rg hostname-bin", "rg --hostname-bin=./x foo", nil},
+		{"git grep joined -O", "git grep -nO./x foo", nil},
+		{"git shortened flag", "git diff --outpu=f", nil},
+		{"git other repository", "git --git-dir=vendor/x status", nil},
+		{"git upstream", "git branch --set-upstream-to=origin/x", nil},
+		{"fd joined -x", "fd -Hx touch y", nil},
+		{"go two dashes", "go list --toolexec=x .", nil},
+		{"go export", "go list -export ./...", nil},
+		{"jq environment", "jq -n env", nil},
+		{"xargs shell", "find . | xargs -I{} sh -c 'cat {}'", nil},
+		{"xargs from text", "printf '\\057etc\\057passwd' | xargs cat", nil},
+		{"xargs from printf", "find . -printf /etc/passwd | xargs cat", nil},
+		{"pattern as flag", "sort *", nil},
+		{"links", "grep -Rn x .", nil},
+		// Words that the shell reads differently from how they look.
+		{"escaped flag", `find . \-delete`, nil},
+		{"coded flag", `find . $'\x2ddelete'`, nil},
+		{"braces", "find . {-delete,x}", nil},
+		{"here-string variable", `cat <<< "$HOME"`, nil},
+		{"network device", "cat < /dev/tcp/example.com/80", nil},
 		{"deep nesting", "sh", []string{"-c", "sh -c \"sh -c 'sh -c \\\"sh -c ls\\\"'\""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -134,5 +171,32 @@ func TestValidateReadOnlyCommandRejectsMutationAndExecution(t *testing.T) {
 				t.Fatalf("expected %s %v to be rejected", tc.cmd, tc.args)
 			}
 		})
+	}
+}
+
+func TestNamedPathsFindsWhatACommandReads(t *testing.T) {
+	root, outside := t.TempDir(), filepath.Join(t.TempDir(), "secret")
+	for _, file := range []string{outside, filepath.Join(root, "a.txt")} {
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(root, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
+		t.Skip(err)
+	}
+	outside, _ = filepath.EvalSymlinks(outside)
+	t.Setenv("HOME", filepath.Dir(outside))
+	relative, _ := filepath.Rel(filepath.Join(root, "sub"), outside)
+	for command, want := range map[string]bool{
+		"cat " + outside: true, "cat ~/secret": true, "cat link": true, "cat li*": true, "cd sub && cat " + relative: true,
+		"cd && cat secret": true, "cat < " + outside: true, "grep -f" + outside + " a.txt": true, "sh -c 'cat link'": true,
+		"cat a.txt": false, "grep -n /no/such/path a.txt": false,
+	} {
+		if got := slices.Contains(NamedPaths(command, nil, root), outside); got != want {
+			t.Errorf("%s names the file outside: %t, want %t", command, got, want)
+		}
 	}
 }

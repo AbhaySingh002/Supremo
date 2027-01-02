@@ -15,8 +15,8 @@ This reference covers the command-line interface (CLI), interactive slash comman
 | `supremo --plan --prompt "objective"` | Research and save a plan without executing it |
 | `supremo --approve --prompt "task"` | Permit mutating tools during a one-shot run |
 | `supremo serve --listen 127.0.0.1:0` | Start the authenticated loopback API server |
-| `supremo update` or `supremo --update` | Install the latest release over the current binary |
-| `supremo update --check` | Report whether a newer release exists without installing it |
+| `supremo update` or `supremo --update` | Install the latest release over the current binary, and upgrade the Obscura that Supremo downloaded |
+| `supremo update --check` | Report whether a newer release of Supremo or Obscura exists without installing it |
 | `supremo browser` | Show whether web access is on, which reader is used, and the newest Obscura release |
 | `supremo browser on` or `off` | Turn all web access (search and pages) on or off |
 | `supremo browser download` or `upgrade` | Download the Obscura browser, or replace it with the newest release, and use it |
@@ -126,7 +126,7 @@ Credentials entered through `/auth` are masked and excluded from transcript hist
 | Approval | `y` or `Enter` | Allow the pending action |
 | Approval | `n` or `Escape` | Deny the pending action |
 | Approval | `e` | Edit and revalidate tool arguments |
-| Approval | `a` | Switch the session to auto-approve |
+| Approval | `a` | Allow for this session: the same kind of action is not asked again, and the dialog says what that covers, such as `go test …`, one website, or exactly this command |
 | Selectors and viewers | Arrows, `Page Up`, `Page Down`, `Home`, `End` | Navigate or scroll |
 | Any overlay | `Escape` | Close it and restore the prior focus |
 Enter `! command` in the composer to run a local host-shell command in the workspace. This is a frontend-local action and is not an agent tool call. Quoted arguments are supported across all slash commands via shell word splitting (e.g., `/rename-session "Phase 2 Refactor"`, `/plan "Implement auth flow"`).
@@ -137,8 +137,11 @@ On startup in an unindexed or new directory, Supremo prompts with a Claude Code-
 - **Restricted Mode**: Prevents loading untrusted repository instruction files (`SUPREMO.md`, `AGENTS.md`, `CLAUDE.md`) and restricts tool permissions to protect your machine. A `RESTRICTED` badge is displayed in the TUI status bar.
 - **Trusted Mode**: Enables full tool access and automatically indexes workspace instructions.
 - Supremo asks once, while it is installed or at its first start, whether to add Obscura. The answer is kept in `browser/browser.json` in the data folder. After Yes, `web_fetch` opens every page in Obscura; if Obscura itself fails, that page is read with the normal reader and the chat says so. After No, the normal reader is used, which cannot run JavaScript; the chat marks pages that gave "little text". Web search uses the normal search either way, because search engines answer Obscura with puzzles or wrong results; the pages it finds open in Obscura.
+- Commands that only read, such as `ls`, `rg`, or `git diff`, run without asking, in Plan Mode too. Supremo still asks before one reads a file outside the folder or a file that usually holds secrets (`.env`, private keys). A run without `--approve` has nobody to ask, so there these are refused.
+- Git is not used in a folder you have not trusted, and programs named in a repository's own git settings (`core.fsmonitor`, hooks) are not started by Supremo.
+- Open Supremo twice in one folder and the second window says so: its chats are not saved, so that the two never write to the same history.
 - `/browser off` removes the web tools from the model. A shell command that uses the network still asks for approval like any other.
-- Reading public pages needs no approval. Clicking, typing, and going back ask like any other risky action, naming the element and the site, and are refused if the page does not match. Each chat has its own browser process, which receives none of your API keys and closes after ten idle minutes. Local and private addresses stay blocked.
+- Opening a page that you named or that a search found needs no approval. Supremo asks before it opens any other address, once per site if you allow the site for the session, because an address could carry data away. Clicking, typing, and going back ask like any other risky action, naming the element and the site, and are refused if the page does not match. Each chat has its own browser process, which receives none of your API keys and closes after ten idle minutes. Local and private addresses stay blocked.
 - In the `/btw` panel, `Enter` asks, `↑` `↓` `PgUp` `PgDn` and the mouse wheel scroll, `Tab` or a click moves between the panel and the chat, and `Esc` closes it.
 - During a run you can use `/btw`, `/tasks`, `/diff`, `/copy`, `/export`, `/context`, `/usage`, `/tools`, `/activity`, `/doctor`, `/browser`, `/help`, and the approval modes. Other commands wait until the run ends or is stopped.
 - Use `/trust` to view trust status or open the dialog, and `/trust allow` to grant trust permanently. Trust decisions are persisted atomically in `~/.supremo/trust.json`.
