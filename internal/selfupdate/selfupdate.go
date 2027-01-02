@@ -44,9 +44,28 @@ type Updater struct {
 	GOOS       string
 	GOARCH     string
 	Client     *http.Client
-	Out        io.Writer
+	// Report, when set, hears about each step, on the goroutine of Run.
+	Report func(Event)
 	// Verify runs the downloaded binary before it replaces the current one.
 	Verify func(ctx context.Context, binary, version string) error
+}
+
+// Stage names a step of an update.
+type Stage int
+
+const (
+	Found       Stage = iota // Event.Name is the newest version
+	Downloading              // Event.Name is the file; repeated as bytes arrive
+	Downloaded
+	Checked   // the download matches the published checksum
+	Installed // the new binary ran and replaced the old one
+)
+
+// Event is one step of an update.
+type Event struct {
+	Stage       Stage
+	Name        string
+	Done, Total int64 // bytes; Total is 0 when the server does not say
 }
 
 // Result reports what Run found and did.
@@ -75,6 +94,7 @@ func (u Updater) Run(ctx context.Context, checkOnly bool) (Result, error) {
 		return result, err
 	}
 	result.Latest = latest
+	u.report(Event{Stage: Found, Name: latest})
 	if checkOnly || !result.Available() {
 		return result, nil
 	}
@@ -89,18 +109,21 @@ func (u Updater) Run(ctx context.Context, checkOnly bool) (Result, error) {
 	asset = fmt.Sprintf(asset, latest)
 	base := u.Repository + "/releases/download/" + latest + "/"
 
-	u.printf("Downloading %s...\n", asset)
-	archive, err := u.get(ctx, base+asset)
+	archive, err := u.get(ctx, base+asset, func(done, total int64) {
+		u.report(Event{Stage: Downloading, Name: asset, Done: done, Total: total})
+	})
 	if err != nil {
 		return result, err
 	}
-	sums, err := u.get(ctx, base+"checksums.txt")
+	u.report(Event{Stage: Downloaded, Name: asset, Done: int64(len(archive)), Total: int64(len(archive))})
+	sums, err := u.get(ctx, base+"checksums.txt", nil)
 	if err != nil {
 		return result, err
 	}
 	if err := verifyChecksum(archive, sums, asset); err != nil {
 		return result, err
 	}
+	u.report(Event{Stage: Checked, Name: asset})
 	binary, err := extract(archive, asset, binaryName)
 	if err != nil {
 		return result, err
@@ -109,6 +132,7 @@ func (u Updater) Run(ctx context.Context, checkOnly bool) (Result, error) {
 		return result, err
 	}
 	result.Updated = true
+	u.report(Event{Stage: Installed, Name: latest})
 	return result, nil
 }
 
@@ -142,7 +166,32 @@ func LatestTag(ctx context.Context, base *http.Client, repository string) (strin
 	return tag, nil
 }
 
-func (u Updater) get(ctx context.Context, rawURL string) ([]byte, error) {
+func (u Updater) report(event Event) {
+	if u.Report != nil {
+		u.Report(event)
+	}
+}
+
+// meter calls progress as bytes pass through, a few times a second.
+type meter struct {
+	io.Reader
+	done, total int64
+	progress    func(done, total int64)
+	next        time.Time
+}
+
+func (m *meter) Read(buffer []byte) (int, error) {
+	n, err := m.Reader.Read(buffer)
+	m.done += int64(n)
+	if now := time.Now(); now.After(m.next) {
+		m.next = now.Add(80 * time.Millisecond)
+		m.progress(m.done, m.total)
+	}
+	return n, err
+}
+
+// get downloads a file; progress may be nil.
+func (u Updater) get(ctx context.Context, rawURL string, progress func(done, total int64)) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
@@ -155,7 +204,11 @@ func (u Updater) get(ctx context.Context, rawURL string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("download %s: HTTP %d", path.Base(rawURL), resp.StatusCode)
 	}
-	return readLimited(resp.Body, path.Base(rawURL))
+	var body io.Reader = resp.Body
+	if progress != nil {
+		body = &meter{Reader: body, total: max(0, resp.ContentLength), progress: progress}
+	}
+	return readLimited(body, path.Base(rawURL))
 }
 
 // install writes the new binary beside the old one, proves it runs, and only
@@ -352,10 +405,4 @@ func (u Updater) client() *http.Client {
 		return u.Client
 	}
 	return &http.Client{Timeout: 5 * time.Minute}
-}
-
-func (u Updater) printf(format string, args ...any) {
-	if u.Out != nil {
-		fmt.Fprintf(u.Out, format, args...)
-	}
 }

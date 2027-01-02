@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/AbhaySingh002/supremo/internal/agent"
 	"github.com/AbhaySingh002/supremo/internal/app"
@@ -378,31 +379,60 @@ func runServer(application *app.App, options cliOptions) error {
 func runUpdate(checkOnly bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	lipgloss.EnableLegacyWindowsANSI(os.Stdout)
 	exe, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("locate current binary: %w", err)
 	}
-	updater := selfupdate.Updater{
+	return update(ctx, selfupdate.Updater{
 		Repository: selfupdate.DefaultRepository,
 		Current:    version,
 		Executable: exe,
 		GOOS:       runtime.GOOS,
 		GOARCH:     runtime.GOARCH,
-		Out:        os.Stdout,
 		Verify:     selfupdate.VerifyVersion,
+	}, checkOnly, newStepPrinter(os.Stdout, isTerminal(os.Stdout)))
+}
+
+func update(ctx context.Context, updater selfupdate.Updater, checkOnly bool, steps stepPrinter) error {
+	steps.title("Update")
+	steps.info("Installed", updater.Current)
+	steps.progress("Looking for a newer version", 0, 0)
+	updater.Report = func(event selfupdate.Event) {
+		switch event.Stage {
+		case selfupdate.Found:
+			steps.info("Newest   ", event.Name)
+		case selfupdate.Downloading:
+			steps.progress("Downloading", event.Done, event.Total)
+		case selfupdate.Downloaded:
+			steps.done("Downloaded " + event.Name + steps.styles.Dim.Render("  "+megabytes(event.Done)))
+			steps.progress("Checking the download", 0, 0)
+		case selfupdate.Checked:
+			steps.done("Checksum verified")
+			steps.progress("Installing", 0, 0)
+		case selfupdate.Installed:
+			steps.done("Installed to " + updater.Executable)
+		}
 	}
 	result, err := updater.Run(ctx, checkOnly)
 	if err != nil {
+		steps.clear()
+		if ctx.Err() != nil {
+			return fmt.Errorf("stopped; %s is still installed", updater.Current)
+		}
 		return err
 	}
+	steps.print("")
 	switch {
 	case result.Updated:
-		fmt.Printf("Updated supremo %s -> %s\n", result.Current, result.Latest)
+		steps.done(steps.styles.Title.Render("Supremo is now " + result.Latest))
+		steps.print(steps.styles.Dim.Render("  What's new: " + updater.Repository + "/releases/tag/" + result.Latest))
 	case result.Available():
-		fmt.Printf("supremo %s is available (you have %s). Run: supremo update\n", result.Latest, result.Current)
+		steps.print(steps.styles.Title.Render(result.Latest+" is available.") + " Get it with: supremo update")
 	default:
-		fmt.Printf("supremo %s is up to date\n", result.Current)
+		steps.done(steps.styles.Title.Render("You have the newest version."))
 	}
+	steps.print("")
 	return nil
 }
 

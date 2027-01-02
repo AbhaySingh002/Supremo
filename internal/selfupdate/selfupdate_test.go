@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -131,12 +132,22 @@ func TestRunInstallsVerifiedRelease(t *testing.T) {
 		return nil
 	}
 
+	var stages []Stage
+	updater.Report = func(event Event) {
+		if len(stages) == 0 || stages[len(stages)-1] != event.Stage {
+			stages = append(stages, event.Stage)
+		}
+	}
+
 	result, err := updater.Run(context.Background(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !result.Updated || result.Latest != "v2.1.8" || verified != "v2.1.8" {
 		t.Fatalf("result=%+v verified=%q", result, verified)
+	}
+	if want := []Stage{Found, Downloading, Downloaded, Checked, Installed}; !slices.Equal(stages, want) {
+		t.Fatalf("reported stages %v, want %v", stages, want)
 	}
 	if got := readFile(t, exe); got != newBinary {
 		t.Fatalf("binary = %q, want the new release", got)

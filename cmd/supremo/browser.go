@@ -92,6 +92,7 @@ func manageBrowser(ctx context.Context, manager *browser.Manager, action string,
 }
 
 func showBrowserProgress(manager *browser.Manager, out io.Writer, done <-chan struct{}) {
+	steps := newStepPrinter(out, true)
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -101,9 +102,9 @@ func showBrowserProgress(manager *browser.Manager, out io.Writer, done <-chan st
 		case <-ticker.C:
 			switch progress := manager.Progress(); {
 			case progress.Phase == browser.Downloading && progress.Total > 0:
-				fmt.Fprintf(out, "\r\033[KDownloading Obscura  %3d%%  %d of %d MB", progress.Done*100/progress.Total, progress.Done/1_000_000, progress.Total/1_000_000)
+				steps.progress("Downloading Obscura", progress.Done, progress.Total)
 			case progress.Phase != browser.Idle:
-				fmt.Fprintf(out, "\r\033[KSetting up Obscura (%s)", progress.Phase)
+				steps.progress("Setting up Obscura", 0, 0)
 			}
 		}
 	}
